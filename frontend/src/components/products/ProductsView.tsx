@@ -15,13 +15,24 @@ export function ProductsView() {
   const [missingOnly, setMissingOnly] = useState(false);
   const [importedFile, setImportedFile] = useState<string | null>(null);
 
-  const missingCount = products.filter(
-    (product) =>
-      !product.brand ||
-      !product.category ||
-      product.price === null ||
-      !product.productUrl,
-  ).length;
+  const missingRows = useMemo(
+    () =>
+      products
+        .map((product) => ({
+          id: product.id,
+          name: product.name,
+          fields: [
+            !product.brand ? "البراند" : null,
+            !product.category ? "الفئة" : null,
+            product.price === null ? "السعر" : null,
+            !product.productUrl ? "رابط المنتج" : null,
+          ].filter((field): field is string => field !== null),
+        }))
+        .filter((row) => row.fields.length > 0),
+    [products],
+  );
+
+  const missingCount = missingRows.length;
 
   const rows = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -90,8 +101,8 @@ export function ProductsView() {
             فيها بيانات ناقصة ({missingCount})
           </button>
 
-          <label className="cursor-pointer rounded-lg bg-accent px-3 py-1.5 text-[13px] text-accent-ink hover:opacity-90">
-            استيراد ملف
+          <label className="cursor-pointer rounded-lg border border-line bg-surface px-3 py-1.5 text-[13px] text-ink hover:bg-bg">
+            اختيار ملف (معاينة)
             <input
               type="file"
               accept=".xlsx,.csv"
@@ -107,21 +118,38 @@ export function ProductsView() {
         <div className="mt-4 rounded-xl border border-line bg-surface p-4">
           <b className="text-sm">
             {importedFile
-              ? `تقرير استيراد: ${importedFile}`
-              : "تقرير آخر استيراد"}
+              ? `الملف المختار: ${importedFile}`
+              : "تقرير آخر استيراد (بيانات تجريبية)"}
           </b>
+
+          {importedFile && (
+            <p className="mt-2 rounded-lg bg-warn-bg px-2.5 py-2 text-[12px] leading-relaxed text-warn">
+              الملف ده <b>ما اتقراش</b> وما اتسجلش منه أي صف، والجدول تحت لسه
+              بيعرض بيانات تجريبية. الاستيراد الفعلي (قراءة Excel، التحقق من
+              الأعمدة، وإبلاغ الصفوف المرفوضة) جزء من المرحلة 1 في الـ SID ولسه
+              ما اتبناش.
+            </p>
+          )}
+
           <p className="mt-0.5 text-[11px] text-muted">
-            تقرير استعراضي — لن يتم استيراد أي ملف فعليًا في هذه النسخة
-            التجريبية.
+            التقرير ده مبني على بيانات العرض الحالية، مش على استيراد حقيقي.
           </p>
           <div className="mt-2 text-[13px]">
-            126 صف: 122 اتحفظوا، 4 فيها ملاحظات
+            {products.length} صف: {products.length - missingCount} اتحفظوا،{" "}
+            {missingCount} فيها ملاحظات
           </div>
           <ul className="mt-2 list-disc space-y-0.5 ps-5 text-[13px] text-muted">
-            <li>صف 18: السعر مش رقم</li>
-            <li>صف 41: رابط المنتج غير صالح</li>
-            <li>صف 77: اسم مكرر مع صف 52</li>
-            <li>صف 103: العملة ناقصة</li>
+            {missingRows.slice(0, 6).map((row) => (
+              <li key={row.id}>
+                {row.name}: ناقص {row.fields.join("، ")}
+              </li>
+            ))}
+            {missingRows.length > 6 && (
+              <li>و{missingRows.length - 6} صفوف تانية فيها نفس النوع</li>
+            )}
+            {missingRows.length === 0 && (
+              <li>مفيش صفوف فيها ملاحظات</li>
+            )}
           </ul>
         </div>
 
