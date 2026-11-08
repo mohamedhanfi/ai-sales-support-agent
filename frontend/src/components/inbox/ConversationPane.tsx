@@ -1,0 +1,259 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+import { PriorityBadge, StatusBadge } from "@/components/badges";
+import { ArrowRightIcon, SendIcon } from "@/components/icons";
+import {
+  CHANNEL_LABEL,
+  type Conversation,
+  type Message,
+} from "@/lib/types";
+
+interface ConversationPaneProps {
+  conversation: Conversation | null;
+  onBack: () => void;
+  onAssign: (id: number) => void;
+  onReturnToAi: (id: number) => void;
+  onResolve: (id: number) => void;
+  onSend: (id: number, text: string) => void;
+}
+
+function MessageRow({ message }: { message: Message }) {
+  if (message.sender === "system") {
+    return (
+      <p className="mx-auto max-w-[85%] rounded-md border border-line bg-surface px-2.5 py-1 text-center text-[12px] text-muted">
+        {message.text}
+      </p>
+    );
+  }
+
+  const fromCustomer = message.sender === "customer";
+  const senderLabel =
+    message.sender === "ai" ? "الـ AI" : message.sender === "human" ? "موظف" : "";
+
+  return (
+    <div className={`flex ${fromCustomer ? "justify-start" : "justify-end"}`}>
+      <div
+        className={`max-w-[85%] rounded-xl px-3 py-2 text-sm leading-relaxed ${
+          fromCustomer
+            ? "border border-line bg-surface"
+            : message.sender === "ai"
+              ? "bg-ai-bg"
+              : "bg-soft"
+        }`}
+      >
+        <p className="whitespace-pre-wrap">{message.text}</p>
+        <p className="mt-1 text-[11px] text-muted">
+          {message.at}
+          {senderLabel ? ` • ${senderLabel}` : ""}
+        </p>
+        {message.sources && message.sources.length > 0 && (
+          <details className="mt-1 text-[12px] text-muted">
+            <summary className="cursor-pointer">
+              مصادر الرد ({message.sources.length})
+            </summary>
+            <ul className="mt-1 list-disc space-y-0.5 ps-4">
+              {message.sources.map((source) => (
+                <li key={source}>{source}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ConversationPane({
+  conversation,
+  onBack,
+  onAssign,
+  onReturnToAi,
+  onResolve,
+  onSend,
+}: ConversationPaneProps) {
+  const [draft, setDraft] = useState("");
+  const [armed, setArmed] = useState<"return" | "resolve" | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!armed) {
+      return;
+    }
+
+    const timer = setTimeout(() => setArmed(null), 3000);
+    return () => clearTimeout(timer);
+  }, [armed]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [conversation?.id, conversation?.messages.length]);
+
+  if (!conversation) {
+    return (
+      <section className="flex flex-1 items-center justify-center px-6 py-10 text-center text-sm text-muted">
+        اختار محادثة من القايمة عشان تشوف تفاصيلها
+      </section>
+    );
+  }
+
+  const outsideWindow =
+    conversation.channel === "whatsapp" && !conversation.withinServiceWindow;
+  const canReply = conversation.status === "HUMAN_HANDLING" && !outsideWindow;
+  const resolved = conversation.status === "RESOLVED";
+
+  const note = resolved
+    ? "المحادثة مقفولة. لو العميل كتب خلال 24 ساعة بتتفتح تاني."
+    : outsideWindow
+      ? "عدّى أكتر من 24 ساعة على آخر رسالة من العميل، فواتساب مش هيسمح برد نصي عادي."
+      : conversation.status !== "HUMAN_HANDLING"
+        ? "استلم المحادثة الأول عشان ترد. الـ AI بيتوقف أول ما تستلمها."
+        : "";
+
+  const confirm = (action: "return" | "resolve") => {
+    if (armed !== action) {
+      setArmed(action);
+      return;
+    }
+
+    setArmed(null);
+    if (action === "return") {
+      onReturnToAi(conversation.id);
+    } else {
+      onResolve(conversation.id);
+    }
+  };
+
+  const submit = () => {
+    if (!canReply || !draft.trim()) {
+      return;
+    }
+
+    onSend(conversation.id, draft);
+    setDraft("");
+  };
+
+  const buttonBase =
+    "rounded-lg px-3 py-1.5 text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-60";
+
+  return (
+    <section className="flex min-h-0 flex-1 flex-col">
+      <header className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className={`${buttonBase} flex items-center gap-1 border border-line lg:hidden`}
+          aria-label="رجوع إلى قائمة المحادثات"
+        >
+          <ArrowRightIcon className="size-4 rotate-180" />
+          رجوع
+        </button>
+
+        <div className="min-w-0">
+          <h2 className="truncate text-base font-semibold">
+            {conversation.customerName}
+          </h2>
+          <p className="truncate text-[12px] text-muted">
+            {CHANNEL_LABEL[conversation.channel]}، {conversation.customerRef}
+          </p>
+        </div>
+
+        <StatusBadge status={conversation.status} />
+        {conversation.status === "NEEDS_ATTENTION" && (
+          <PriorityBadge priority={conversation.priority} />
+        )}
+
+        <div className="ms-auto flex flex-wrap gap-2">
+          {!resolved &&
+            (conversation.status === "HUMAN_HANDLING" ? (
+              <button
+                type="button"
+                onClick={() => confirm("return")}
+                className={`${buttonBase} ${
+                  armed === "return"
+                    ? "bg-warn-bg text-warn ring-1 ring-warn"
+                    : "border border-line hover:bg-bg"
+                }`}
+              >
+                {armed === "return" ? "اضغط تاني للتأكيد" : "إرجاع للـ AI"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onAssign(conversation.id)}
+                className={`${buttonBase} bg-accent text-accent-ink hover:opacity-90`}
+              >
+                استلام المحادثة
+              </button>
+            ))}
+
+          {!resolved && (
+            <button
+              type="button"
+              onClick={() => confirm("resolve")}
+              className={`${buttonBase} ${
+                armed === "resolve"
+                  ? "bg-warn-bg text-warn ring-1 ring-warn"
+                  : "border border-line hover:bg-bg"
+              }`}
+            >
+              {armed === "resolve" ? "اضغط تاني للتأكيد" : "حل المحادثة"}
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto bg-bg px-4 py-4">
+        {conversation.messages.map((message) => (
+          <MessageRow key={message.id} message={message} />
+        ))}
+        <div ref={endRef} />
+      </div>
+
+      <div className="border-t border-line bg-surface px-4 py-3">
+        {note && (
+          <p
+            className={`mb-2 rounded-lg px-2.5 py-1.5 text-[12px] ${
+              outsideWindow ? "bg-warn-bg text-warn" : "bg-bg text-muted"
+            }`}
+          >
+            {note}
+          </p>
+        )}
+
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit();
+          }}
+          className="flex items-end gap-2"
+        >
+          <textarea
+            rows={2}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                submit();
+              }
+            }}
+            disabled={!canReply}
+            placeholder="اكتب ردك"
+            aria-label="نص الرد"
+            className="min-h-11 flex-1 resize-none rounded-lg border border-line bg-bg px-3 py-2 text-sm placeholder:text-muted disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            disabled={!canReply || !draft.trim()}
+            className={`${buttonBase} flex items-center gap-1.5 bg-accent text-accent-ink hover:opacity-90`}
+          >
+            <SendIcon className="size-4" />
+            إرسال
+          </button>
+        </form>
+      </div>
+    </section>
+  );
+}

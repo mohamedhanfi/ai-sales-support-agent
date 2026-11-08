@@ -1,0 +1,170 @@
+"use client";
+
+import { PriorityBadge, StatusBadge } from "@/components/badges";
+import { SearchIcon } from "@/components/icons";
+import {
+  CHANNEL_LABEL,
+  STATUS_FILTERS,
+  type Conversation,
+  type ConversationStatus,
+} from "@/lib/types";
+
+interface ConversationListProps {
+  conversations: Conversation[];
+  selectedId: number | null;
+  onSelect: (id: number) => void;
+  query: string;
+  onQueryChange: (value: string) => void;
+  filter: ConversationStatus | "all";
+  onFilterChange: (value: ConversationStatus | "all") => void;
+  loading: boolean;
+  attentionCount: number;
+  apiStatus: "checking" | "online" | "offline";
+}
+
+export function ConversationList({
+  conversations,
+  selectedId,
+  onSelect,
+  query,
+  onQueryChange,
+  filter,
+  onFilterChange,
+  loading,
+  attentionCount,
+  apiStatus,
+}: ConversationListProps) {
+  return (
+    <section className="flex min-h-0 flex-1 flex-col border-e border-line bg-surface">
+      <div className="border-b border-line px-3.5 pb-2.5 pt-3.5">
+        <div className="relative">
+          <SearchIcon className="pointer-events-none absolute inset-y-0 start-2.5 my-auto size-4 text-muted" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder="دوّر في المحادثات"
+            aria-label="البحث في المحادثات"
+            className="w-full rounded-lg border border-line bg-bg py-2 pe-3 ps-8 text-sm placeholder:text-muted"
+          />
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {STATUS_FILTERS.map(({ value, label }) => {
+            const active = filter === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => onFilterChange(value)}
+                aria-pressed={active}
+                className={`rounded-full border px-2.5 py-0.5 text-[12px] transition-colors ${
+                  active
+                    ? "border-ink bg-ink text-bg"
+                    : "border-line text-muted hover:bg-bg"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto pb-16 lg:pb-0">
+        {loading ? (
+          <ul aria-label="جارٍ تحميل المحادثات">
+            {[0, 1, 2, 3, 4].map((row) => (
+              <li
+                key={row}
+                className="border-b border-line px-3.5 py-3"
+              >
+                <div className="h-3 w-24 animate-pulse rounded bg-line" />
+                <div className="mt-2 h-3 w-full animate-pulse rounded bg-line" />
+                <div className="mt-2 h-3 w-16 animate-pulse rounded bg-line" />
+              </li>
+            ))}
+          </ul>
+        ) : conversations.length === 0 ? (
+          <p className="px-4 py-10 text-center text-sm text-muted">
+            مفيش محادثات بالفلتر ده
+          </p>
+        ) : (
+          <ul>
+            {conversations.map((conversation) => {
+              const selected = conversation.id === selectedId;
+              const lastMessage = conversation.messages
+                .filter((message) => message.sender !== "system")
+                .at(-1);
+              const priorityBorder =
+                conversation.status === "NEEDS_ATTENTION"
+                  ? conversation.priority === "URGENT"
+                    ? "border-s-bad"
+                    : conversation.priority === "MEDIUM"
+                      ? "border-s-warn"
+                      : "border-s-transparent"
+                  : selected
+                    ? "border-s-accent"
+                    : "border-s-transparent";
+
+              return (
+                <li key={conversation.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(conversation.id)}
+                    aria-current={selected ? "true" : undefined}
+                    className={`block w-full border-b border-s-4 border-line px-3.5 py-3 text-start transition-colors ${priorityBorder} ${
+                      selected ? "bg-soft" : "hover:bg-bg"
+                    }`}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-semibold">
+                        {conversation.customerName}
+                      </span>
+                      <span className="shrink-0 text-[11px] text-muted">
+                        {conversation.updatedAt}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block truncate text-[13px] text-muted">
+                      {lastMessage?.text ?? "لا توجد رسائل"}
+                    </span>
+                    <span className="mt-1.5 flex flex-wrap items-center gap-1">
+                      <StatusBadge status={conversation.status} />
+                      <span className="text-[11px] text-muted">
+                        {CHANNEL_LABEL[conversation.channel]}
+                      </span>
+                      {conversation.status === "NEEDS_ATTENTION" && (
+                        <PriorityBadge priority={conversation.priority} />
+                      )}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 border-t border-line px-3.5 py-2 text-[11px] text-muted">
+        <span>{attentionCount} محادثة تحتاج تدخل</span>
+        <span className="flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className={`size-2 rounded-full ${
+              apiStatus === "online"
+                ? "bg-accent"
+                : apiStatus === "offline"
+                  ? "bg-bad"
+                  : "bg-muted"
+            }`}
+          />
+          {apiStatus === "online"
+            ? "متصل بالـ API"
+            : apiStatus === "offline"
+              ? "غير متصل"
+              : "جارٍ التحقق"}
+        </span>
+      </div>
+    </section>
+  );
+}

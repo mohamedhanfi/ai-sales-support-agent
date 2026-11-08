@@ -39,3 +39,5 @@ The API runs at `http://localhost:8000` and the dashboard at `http://localhost:3
 - `backend/` — FastAPI app (imports `ai/` and `database/`)
 - `database/` — SQLAlchemy models, Alembic migrations, search helpers (imports neither)
 - `frontend/` — Next.js dashboard
+
+The dashboard screens currently run on clearly labelled demo data; the only backend call wired so far is `GET /api/health`.
