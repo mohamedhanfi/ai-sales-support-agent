@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>لوحة تحكم مساعد المبيعات</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#F3F6F5;--sf:#fff;--ink:#14211E;--mu:#5E6F6A;--ln:#DDE5E2;--ac:#0F6B5C;--aci:#fff;--soft:#E3F1EE;--wn:#8A5200;--wnb:#FFF1D6;--bd:#B3321F;--bdb:#FDE6E1;--ai:#3F4FC4;--aib:#E8EBFB;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0E1513;--sf:#161F1C;--ink:#E6EEEB;--mu:#8FA39D;--ln:#25322E;--ac:#3CBBA3;--aci:#06201B;--soft:#17302B;--wn:#F0B14A;--wnb:#3A2C10;--bd:#F08A78;--bdb:#3B1C16;--ai:#8E9BFF;--aib:#1F2447;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0E1513;--sf:#161F1C;--ink:#E6EEEB;--mu:#8FA39D;--ln:#25322E;--ac:#3CBBA3;--aci:#06201B;--soft:#17302B;--wn:#F0B14A;--wnb:#3A2C10;--bd:#F08A78;--bdb:#3B1C16;--ai:#8E9BFF;--aib:#1F2447;color-scheme:dark}
+html,body{height:100%;margin:0}
+body{font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.6}
+*{box-sizing:border-box}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.app{display:grid;grid-template-columns:208px minmax(0,1fr);height:100%}
+nav{background:var(--sf);border-inline-end:1px solid var(--ln);padding:20px 12px;display:flex;flex-direction:column;gap:4px}
+.brand{font-weight:600;font-size:17px;padding:0 10px 16px}
+.brand small{display:block;font-weight:400;font-size:13px;color:var(--mu)}
+nav button{display:flex;justify-content:space-between;align-items:center;border:0;background:none;padding:9px 10px;border-radius:8px;text-align:start}
+nav button[aria-current=page]{background:var(--soft);color:var(--ac);font-weight:600}
+.cnt{background:var(--bd);color:#fff;border-radius:99px;font-size:12px;padding:0 7px;min-width:20px;text-align:center}
+.me{margin-top:auto;font-size:13px;color:var(--mu);padding:10px}
+main{min-width:0;height:100%;overflow:auto}
+.ix{display:grid;grid-template-columns:340px minmax(0,1fr) 300px;height:100%}
+.list,.conv,.ctx{min-height:0;display:flex;flex-direction:column;background:var(--sf)}
+.list{border-inline-end:1px solid var(--ln)}
+.ctx{border-inline-start:1px solid var(--ln);padding:16px;gap:18px;overflow:auto;background:var(--bg)}
+.conv{background:var(--bg)}
+.lh{padding:14px 14px 10px;border-bottom:1px solid var(--ln)}
+.search{width:100%;border:1px solid var(--ln);background:var(--bg);border-radius:8px;padding:8px 10px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.tab{border:1px solid var(--ln);background:none;border-radius:99px;padding:2px 10px;font-size:13px;color:var(--mu)}
+.tab[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#items{overflow:auto;flex:1}
+.it{display:block;width:100%;text-align:start;border:0;border-bottom:1px solid var(--ln);background:none;padding:12px 14px;border-inline-start:4px solid transparent}
+.it[aria-selected=true]{background:var(--soft)}
+.it.p-URGENT{border-inline-start-color:var(--bd)}.it.p-MEDIUM{border-inline-start-color:var(--wn)}
+.r1{display:flex;justify-content:space-between;gap:8px}.r1 b{font-weight:600}.r1 span{color:var(--mu);font-size:12px;white-space:nowrap}
+.pv{color:var(--mu);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:2px 0 6px}
+.bd{display:inline-block;border-radius:6px;padding:0 8px;font-size:12px;margin-inline-end:6px;background:var(--ln);color:var(--mu)}
+.bd.bad{background:var(--bdb);color:var(--bd)}.bd.ok{background:var(--soft);color:var(--ac)}.bd.ai{background:var(--aib);color:var(--ai)}.bd.warn{background:var(--wnb);color:var(--wn)}
+.ch{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--sf);border-bottom:1px solid var(--ln);flex-wrap:wrap}
+.ch h2{margin:0;font-size:16px}.ch .sub{color:var(--mu);font-size:13px}.sp{flex:1}
+.back{display:none;border:1px solid var(--ln);background:none;border-radius:8px;padding:4px 10px}
+.btn{border:1px solid var(--ln);background:var(--sf);border-radius:8px;padding:6px 14px}
+.btn.pri{background:var(--ac);color:var(--aci);border-color:var(--ac);font-weight:500}
+.btn.arm{background:var(--bd);color:#fff;border-color:var(--bd)}
+.msgs{flex:1;overflow:auto;padding:18px 16px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:min(520px,82%);padding:8px 12px;border-radius:12px;background:var(--sf);border:1px solid var(--ln)}
+.m.c{align-self:flex-start}
+.m.a{align-self:flex-end;background:var(--aib);border-color:transparent}
+.m.h{align-self:flex-end;background:var(--ac);color:var(--aci);border-color:transparent}
+.m.sys{align-self:center;background:none;border:0;color:var(--mu);font-size:13px;padding:2px}
+.m .w{font-size:12px;opacity:.7}
+.m details{font-size:12px;margin-top:4px;color:var(--mu)}.m details summary{cursor:pointer}
+.m details div{padding-top:2px;direction:ltr;text-align:left}
+.comp{background:var(--sf);border-top:1px solid var(--ln);padding:12px 16px}
+.comp form{display:flex;gap:8px}
+.comp textarea{flex:1;resize:none;height:44px;border:1px solid var(--ln);border-radius:8px;padding:8px 10px;background:var(--bg)}
+.comp textarea:disabled,.comp .btn:disabled{opacity:.55;cursor:not-allowed}
+.note{font-size:13px;color:var(--mu);margin:0 0 8px}.note.warn{color:var(--wn);background:var(--wnb);padding:6px 10px;border-radius:8px}
+.ctx h3{margin:0 0 6px;font-size:14px}.ctx p{margin:0 0 4px;font-size:14px}.ctx .mu{color:var(--mu);font-size:13px}
+.src{direction:ltr;text-align:left;font-size:12px;color:var(--mu);border-inline-start:2px solid var(--ai);padding-inline-start:8px;margin-bottom:6px}
+.empty{margin:auto;color:var(--mu);text-align:center;padding:24px}
+.pg{padding:24px;max-width:1100px}.pg h1{margin:0 0 4px;font-size:22px}.pg .lead{color:var(--mu);margin:0 0 18px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.bar .search{max-width:320px}
+.tw{overflow-x:auto;background:var(--sf);border:1px solid var(--ln);border-radius:10px}
+table{border-collapse:collapse;width:100%;min-width:760px}
+th,td{padding:10px 12px;text-align:start;border-bottom:1px solid var(--ln);font-size:14px;white-space:nowrap}
+th{font-weight:500;color:var(--mu);font-size:13px}tr:last-child td{border-bottom:0}
+.na{color:var(--wn);background:var(--wnb);border-radius:6px;padding:0 8px;font-size:12px}
+a{color:var(--ac)}
+.rep{background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:14px 16px;margin-bottom:14px;font-size:14px}
+.rep ul{margin:6px 0 0;padding-inline-start:20px;color:var(--mu)}
+.kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0;background:var(--sf);border:1px solid var(--ln);border-radius:10px;margin-bottom:22px}
+.kp div{padding:14px 16px;border-inline-end:1px solid var(--ln)}.kp div:last-child{border:0}
+.kp b{display:block;font-size:26px;font-weight:600;line-height:1.2}.kp span{color:var(--mu);font-size:13px}
+.two{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:22px}
+.box{background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:16px}.box h3{margin:0 0 12px;font-size:15px}
+.b1{fill:var(--ac)}.b2{fill:var(--ai)}.tx{fill:var(--mu);font-size:11px;font-family:inherit}
+.lg{font-size:13px;color:var(--mu);margin-top:8px}.lg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-inline:0 4px}
+.hr{display:grid;grid-template-columns:130px 1fr 28px;gap:8px;align-items:center;font-size:13px;margin-bottom:8px}
+.hr div{background:var(--ln);height:8px;border-radius:4px}.hr div i{display:block;height:100%;background:var(--wn);border-radius:4px}
+@media(max-width:1100px){.ix{grid-template-columns:320px minmax(0,1fr)}.ctx{display:none}.two{grid-template-columns:1fr}}
+@media(max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
+nav{flex-direction:row;padding:8px;overflow-x:auto;border-inline-end:0;border-bottom:1px solid var(--ln);align-items:center}.brand,.me{display:none}nav button{gap:8px;white-space:nowrap}
+.ix{grid-template-columns:1fr}.ix .conv{display:none}.ix.open .list{display:none}.ix.open .conv{display:flex}.back{display:inline-block}.pg{padding:16px}}
+</style>
+</head>
+<body>
+<div class="app"><nav id="nav"></nav><main id="main"></main></div>
+<script>
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=s=>document.querySelector(s);
+const ST={AI_HANDLING:['الـ AI يرد','ai'],NEEDS_ATTENTION:['تحتاج تدخل','bad'],HUMAN_HANDLING:['عند موظف','ok'],RESOLVED:['تم الحل','']};
+const PR={URGENT:'عاجل',MEDIUM:'متوسط',NORMAL:'عادي'};
+const PW={URGENT:'غضب أو شكوى من منتج أو رد فعل ضار',MEDIUM:'طلب موظف أو سؤال صحي',NORMAL:'معلومة ناقصة أو مساعدة في طلب'};
+const RS={customer_request:'العميل طلب موظف',complaint:'شكوى',health_referral:'سؤال صحي',missing_information:'معلومة غير متوفرة',needs_authority:'يخص طلب موجود',unsupported_message:'رسالة غير نصية'};
+const CH={whatsapp:'واتساب',website:'الموقع'};
+const m=(s,t,at,src)=>({s,t,at,src});
+const C=[
+{id:1,name:'سارة محمود',ch:'whatsapp',ph:'+20 100 000 0001',st:'NEEDS_ATTENTION',pr:'URGENT',rs:'complaint',as:null,up:'منذ 3 د',win:true,msgs:[
+m('c','وصلني المنتج وعبوته مفتوحة','10:12'),m('a','آسفة جدًا على ده. هحولك لموظف يتابع معاكي حالًا.','10:12'),m('sys','تحويل لموظف: شكوى (أولوية عاجل)','10:12'),m('c','عايزة حد يرد عليا دلوقتي','10:15')]},
+{id:2,name:'Ahmed K.',ch:'website',ph:'زائر من الموقع',st:'NEEDS_ATTENTION',pr:'MEDIUM',rs:'health_referral',as:null,up:'منذ 11 د',win:true,msgs:[
+m('c','I take blood pressure medication. Is the pre-workout safe for me?','09:58'),m('a','I can’t advise on that. Please check with your doctor or pharmacist first. I’ve asked a team member to follow up.','09:58'),m('sys','تحويل لموظف: سؤال صحي (أولوية متوسط)','09:58')]},
+{id:3,name:'عمر الشهري',ch:'whatsapp',ph:'+966 50 000 0003',st:'HUMAN_HANDLING',pr:'NORMAL',rs:'needs_authority',as:'منى',up:'منذ 25 د',win:true,msgs:[
+m('c','فين طلبي رقم 4471؟','09:20'),m('sys','تحويل لموظف: يخص طلب موجود','09:20'),m('sys','منى استلمت المحادثة','09:24'),m('h','أهلًا يا أستاذ عمر، براجع حالة الطلب وأرجعلك خلال دقايق.','09:26'),m('c','تمام، شكرًا','09:27')]},
+{id:4,name:'نورهان علي',ch:'whatsapp',ph:'+20 100 000 0004',st:'AI_HANDLING',pr:'NORMAL',rs:null,as:null,up:'منذ 40 د',win:true,msgs:[
+m('c','عايزة بروتين مناسب للمبتدئين وسعره مش عالي','09:02'),m('a','رشحتلك واي بروتين 2 كجم، سعره 1,899 جنيه، وبيتوفر بنكهات الشوكولاتة والفانيليا. تحبي أقارنه بنوع تاني؟','09:03',['search_products · بروتين مبتدئين','get_product_details · منتج 1 · تحديث 2026-10-20']),m('c','ممكن رابطه؟','09:04'),m('a','أكيد: demo-store.example/p/whey-2kg. ملحوظة: أقدر أقولك إنه موجود في الكتالوج، لكن مش أقدر أأكد التوفر لحظيًا، فراجعيه من الرابط.','09:04',['get_product_details · منتج 1 · product_url'])]},
+{id:5,name:'Khaled R.',ch:'website',ph:'زائر من الموقع',st:'AI_HANDLING',pr:'NORMAL',rs:null,as:null,up:'منذ ساعة',win:true,msgs:[
+m('c','Compare your two creatine options','08:31'),m('a','Here’s what the data shows. Creatine Mono 300 g: 650 EGP, unflavored. Creatine HCl 120 g: 720 EGP, unflavored. Servings per pack is not available for either, so I can’t compare value per serving.','08:31',['compare_products · 3, 4'])]},
+{id:6,name:'ليلى حسن',ch:'whatsapp',ph:'+971 50 000 0006',st:'NEEDS_ATTENTION',pr:'NORMAL',rs:'unsupported_message',as:null,up:'أمس',win:false,msgs:[
+m('c','[رسالة صوتية]','أمس 14:05'),m('a','حاليًا بقدر أرد على الرسائل النصية بس. حولت رسالتك لموظف يتابع معاكي.','أمس 14:05'),m('sys','تحويل لموظف: رسالة غير نصية','أمس 14:05')]},
+{id:7,name:'مصطفى جمال',ch:'website',ph:'زائر من الموقع',st:'RESOLVED',pr:'NORMAL',rs:null,as:null,up:'أمس',win:true,msgs:[
+m('c','الشحن لأسوان بياخد كام يوم؟','أمس 11:40'),m('a','حسب سياسة الشحن، التوصيل لمحافظات الصعيد من 3 إلى 5 أيام عمل.','أمس 11:40',['store_policy · shipping']),m('c','تمام شكرًا','أمس 11:41'),m('sys','المحادثة اتقفلت تلقائيًا بعد 24 ساعة بدون نشاط','اليوم 11:41')]}
+];
+const PRD=[
+{n:'واي بروتين 2 كجم',b:'ألفا نيوترشن',c:'بروتين',p:1899,u:'demo-store.example/p/whey-2kg',d:'2026-10-20'},
+{n:'واي بروتين أيزوليت 1 كجم',b:'ألفا نيوترشن',c:'بروتين',p:1450,u:'demo-store.example/p/iso-1kg',d:'2026-10-20'},
+{n:'كرياتين مونوهيدرات 300 جم',b:'فورتيكس',c:'كرياتين',p:650,u:'demo-store.example/p/creatine-300',d:'2026-10-18'},
+{n:'كرياتين HCl 120 جم',b:'فورتيكس',c:'كرياتين',p:720,u:'demo-store.example/p/creatine-hcl',d:'2026-10-18'},
+{n:'بري ووركاوت توت',b:'فورتيكس',c:'قبل التمرين',p:null,u:'demo-store.example/p/pre-berry',d:'2026-10-12'},
+{n:'أوميجا 3 - 60 كبسولة',b:null,c:'فيتامينات',p:480,u:null,d:'2026-10-12'},
+{n:'مالتي فيتامين رجالي',b:'ليفا',c:'فيتامينات',p:390,u:'demo-store.example/p/multi-men',d:'2026-10-05'},
+{n:'شيكر 700 مل',b:null,c:null,p:210,u:null,d:'2026-09-30'}
+];
+const DAYS=['سبت','أحد','إثنين','ثلاثاء','أربعاء','خميس','جمعة'],DATA=[[18,6],[22,8],[19,5],[25,9],[21,7],[14,4],[11,3]];
+const RSN=[['needs_authority',14],['complaint',11],['customer_request',7],['health_referral',6],['missing_information',3],['unsupported_message',1]];
+const S={v:'inbox',sel:null,f:'all',q:'',pq:'',pf:'all',armed:null,draft:'',imp:null};
+const FL=[['all','الكل'],['NEEDS_ATTENTION','تحتاج تدخل'],['HUMAN_HANDLING','عند موظف'],['AI_HANDLING','الـ AI يرد'],['RESOLVED','تم الحل']];
+const att=()=>C.filter(c=>c.st==='NEEDS_ATTENTION').length;
+const cur=()=>C.find(c=>c.id===S.sel);
+const badge=st=>`<span class="bd ${ST[st][1]}">${ST[st][0]}</span>`;
+function nav(){$('#nav').innerHTML=`<div class="brand">مساعد المبيعات<small>لوحة المتجر التجريبي</small></div>`+
+[['inbox','المحادثات',att()],['products','المنتجات',0],['analytics','التحليلات',0]].map(([k,l,n])=>`<button data-a="nav" data-k="${k}" ${S.v===k?'aria-current="page"':''}>${l}${n?`<span class="cnt">${n}</span>`:''}</button>`).join('')+`<div class="me">منى، دعم العملاء</div>`}
+function items(){const q=S.q.trim().toLowerCase();
+const rows=C.filter(c=>(S.f==='all'||c.st===S.f)&&(!q||(c.name+c.msgs.map(x=>x.t).join(' ')).toLowerCase().includes(q)));
+if(!rows.length)return'<div class="empty">مفيش محادثات بالفلتر ده</div>';
+return rows.map(c=>{const l=c.msgs.filter(x=>x.s!=='sys').slice(-1)[0];
+return`<button class="it ${c.st==='NEEDS_ATTENTION'?'p-'+c.pr:''}" data-a="sel" data-id="${c.id}" aria-selected="${S.sel===c.id}"><div class="r1"><b>${esc(c.name)}</b><span>${c.up}</span></div><div class="pv">${esc(l.t)}</div>${badge(c.st)}<span class="bd">${CH[c.ch]}</span>${c.st==='NEEDS_ATTENTION'?`<span class="bd ${c.pr==='URGENT'?'bad':c.pr==='MEDIUM'?'warn':''}">${PR[c.pr]}</span>`:''}</button>`}).join('')}
+function msg(x){if(x.s==='sys')return`<div class="m sys">${esc(x.t)}</div>`;
+const src=x.src?`<details><summary>مصادر الرد (${x.src.length})</summary>${x.src.map(s=>`<div>${esc(s)}</div>`).join('')}</details>`:'';
+return`<div class="m ${x.s}"><div>${esc(x.t)}</div><div class="w">${x.at}${x.s==='a'?' • الـ AI':x.s==='h'?' • موظف':''}</div>${src}</div>`}
+function btn(k,label,cls=''){const a=S.armed===k;return`<button class="btn ${a?'arm':cls}" data-a="${k}" ${k==='resolve'||k==='ret'?'data-c="1"':''}>${a?'اضغط تاني للتأكيد':label}</button>`}
+function conv(){const c=cur();
+if(!c)return'<div class="empty">اختار محادثة من القايمة عشان تشوف تفاصيلها</div>';
+const hum=c.st==='HUMAN_HANDLING',done=c.st==='RESOLVED',exp=c.ch==='whatsapp'&&!c.win;
+const acts=done?'':(hum?btn('ret','إرجاع للـ AI'):btn('assign','استلام المحادثة','pri'))+btn('resolve','حل المحادثة');
+const dis=!hum||exp;
+const hint=done?'المحادثة مقفولة. لو العميل كتب خلال 24 ساعة بتتفتح تاني.':!hum?'استلم المحادثة الأول عشان ترد. الـ AI بيتوقف أول ما تستلمها.':'';
+return`<div class="ch"><button class="back" data-a="back">رجوع</button><div><h2>${esc(c.name)}</h2><div class="sub">${CH[c.ch]}، ${esc(c.ph)}</div></div>${badge(c.st)}<div class="sp"></div>${acts}</div>
+<div class="msgs" id="msgs">${c.msgs.map(msg).join('')}</div>
+<div class="comp">${exp?'<p class="note warn">عدّى أكتر من 24 ساعة على آخر رسالة من العميل، فواتساب مش هيسمح برد نصي عادي.</p>':hint?`<p class="note">${hint}</p>`:''}
+<form id="rf"><textarea id="dr" placeholder="اكتب ردك" ${dis?'disabled':''}>${esc(S.draft)}</textarea><button class="btn pri" ${dis?'disabled':''}>إرسال</button></form></div>`}
+function ctx(){const c=cur();if(!c)return'<div></div>';
+const ai=c.msgs.filter(x=>x.src).reverse().flatMap(x=>x.src).slice(0,4);
+return`<div><h3>سبب التحويل</h3>${c.rs?`<p>${RS[c.rs]}</p><p class="mu">الأولوية ${PR[c.pr]}: ${PW[c.pr]}</p>`:'<p class="mu">مفيش تحويل. الـ AI بيرد لوحده.</p>'}</div>
+<div><h3>العميل</h3><p>${esc(c.name)}</p><p class="mu">${CH[c.ch]}، ${esc(c.ph)}</p>${c.as?`<p class="mu">المسؤول: ${c.as}</p>`:''}</div>
+<div><h3>آخر مصادر استخدمها الـ AI</h3>${ai.length?ai.map(s=>`<div class="src">${esc(s)}</div>`).join(''):'<p class="mu">مفيش ردود من الـ AI استخدمت بيانات المتجر.</p>'}</div>`}
+function inbox(){return`<div class="ix ${S.sel?'open':''}"><section class="list"><div class="lh"><input class="search" data-q="1" placeholder="دوّر في المحادثات" value="${esc(S.q)}"><div class="tabs">${FL.map(([k,l])=>`<button class="tab" data-a="f" data-k="${k}" aria-pressed="${S.f===k}">${l}</button>`).join('')}</div></div><div id="items">${items()}</div></section><section class="conv">${conv()}</section><aside class="ctx">${ctx()}</aside></div>`}
+function prows(){const q=S.pq.trim().toLowerCase();
+const na=p=>!p.b||!p.c||p.p==null||!p.u;
+const rows=PRD.filter(p=>(S.pf==='all'||na(p))&&(!q||(p.n+(p.b||'')+(p.c||'')).toLowerCase().includes(q)));
+const x=v=>v==null?'<span class="na">غير متاح</span>':esc(v);
+return rows.length?rows.map(p=>`<tr><td>${esc(p.n)}</td><td>${x(p.b)}</td><td>${x(p.c)}</td><td>${p.p==null?x(null):p.p.toLocaleString('en')+' جنيه'}</td><td>${p.u?`<a href="https://${esc(p.u)}" target="_blank" rel="noopener">فتح الرابط</a>`:x(null)}</td><td>${p.d}</td></tr>`).join(''):'<tr><td colspan="6" style="text-align:center;color:var(--mu)">مفيش منتجات مطابقة</td></tr>'}
+function products(){const n=PRD.filter(p=>!p.b||!p.c||p.p==null||!p.u).length;
+return`<div class="pg"><h1>المنتجات</h1><p class="lead">البيانات الناقصة بتفضل فاضية وبيقولها الـ AI صراحة. مفيش تخمين.</p>
+<div class="bar"><input class="search" data-pq="1" placeholder="دوّر باسم المنتج أو البراند" value="${esc(S.pq)}"><button class="tab" data-a="pf" aria-pressed="${S.pf==='na'}">فيها بيانات ناقصة (${n})</button><div class="sp" style="flex:1"></div><label class="btn pri" tabindex="0">استيراد ملف<input type="file" accept=".xlsx,.csv" data-imp="1" hidden></label></div>
+<div class="rep"><b>${S.imp?'تقرير استيراد '+esc(S.imp):'تقرير آخر استيراد'}</b><div>126 صف: 122 اتحفظوا، 4 فيها ملاحظات</div><ul><li>صف 18: السعر مش رقم</li><li>صف 41: رابط المنتج غير صالح</li><li>صف 77: اسم مكرر مع صف 52</li><li>صف 103: العملة ناقصة</li></ul></div>
+<div class="tw"><table><thead><tr><th>المنتج</th><th>البراند</th><th>الفئة</th><th>السعر</th><th>رابط المنتج</th><th>آخر تحديث</th></tr></thead><tbody id="prows">${prows()}</tbody></table></div></div>`}
+function analytics(){const tot=DATA.map(d=>d[0]+d[1]),sum=a=>a.reduce((x,y)=>x+y,0),T=sum(tot),A=sum(DATA.map(d=>d[0])),H=T-A,mx=Math.max(...tot);
+const bars=DATA.map((d,i)=>{const x=20+i*76,h1=d[0]/mx*140,h2=d[1]/mx*140;return`<rect class="b1" x="${x}" y="${160-h1}" width="44" height="${h1}" rx="3"/><rect class="b2" x="${x}" y="${160-h1-h2}" width="44" height="${h2}" rx="3"/><text class="tx" x="${x+22}" y="178" text-anchor="middle">${DAYS[i]}</text><text class="tx" x="${x+22}" y="${152-h1-h2}" text-anchor="middle">${tot[i]}</text>`}).join('');
+return`<div class="pg"><h1>التحليلات</h1><p class="lead">آخر 7 أيام (بيانات تجريبية).</p>
+<div class="kp"><div><b>${tot[6]}</b><span>محادثات اليوم</span></div><div><b>${T}</b><span>محادثات الأسبوع</span></div><div><b>${Math.round(A/T*100)}%</b><span>اتحلت بالـ AI بدون موظف</span></div><div><b>${H}</b><span>احتاجت موظف</span></div><div><b>4 ث</b><span>وسيط أول رد من الـ AI</span></div><div><b>11 د</b><span>وسيط رد الموظف بعد التحويل</span></div></div>
+<div class="two"><div class="box"><h3>المحادثات اليومية</h3><svg viewBox="0 0 560 190" width="100%" role="img" aria-label="المحادثات اليومية مقسمة بين AI وموظف">${bars}</svg><div class="lg"><i class="b1" style="background:var(--ac)"></i>اتحلت بالـ AI <i style="background:var(--ai);margin-inline:12px 4px"></i>احتاجت موظف</div></div>
+<div class="box"><h3>أسباب التحويل لموظف</h3>${RSN.map(([k,n])=>`<div class="hr"><span>${RS[k]}</span><div><i style="width:${n/14*100}%"></i></div><b>${n}</b></div>`).join('')}</div></div></div>`}
+function render(){nav();const v=S.v;$('#main').innerHTML=v==='inbox'?inbox():v==='products'?products():analytics();const e=$('#msgs');if(e)e.scrollTop=e.scrollHeight}
+function act(a,b){const c=cur();
+if(a==='nav'){S.v=b.dataset.k;S.armed=null}
+else if(a==='sel'){S.sel=+b.dataset.id;S.draft='';S.armed=null}
+else if(a==='back'){S.sel=null}
+else if(a==='f'){S.f=b.dataset.k}
+else if(a==='pf'){S.pf=S.pf==='all'?'na':'all'}
+else if(a==='assign'){c.st='HUMAN_HANDLING';c.as='منى';c.msgs.push(m('sys','منى استلمت المحادثة','الآن'));c.up='الآن'}
+else if(a==='ret'||a==='resolve'){if(S.armed!==a){S.armed=a;setTimeout(()=>{if(S.armed===a){S.armed=null;render()}},3000);return render()}
+S.armed=null;if(a==='ret'){c.st='AI_HANDLING';c.as=null;c.msgs.push(m('sys','المحادثة رجعت للـ AI','الآن'))}else{c.st='RESOLVED';c.msgs.push(m('sys','منى قفلت المحادثة','الآن'))}c.up='الآن'}
+render()}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)act(b.dataset.a,b)});
+document.addEventListener('input',e=>{const t=e.target;
+if(t.dataset.q){S.q=t.value;$('#items').innerHTML=items()}
+else if(t.dataset.pq){S.pq=t.value;$('#prows').innerHTML=prows()}
+else if(t.id==='dr')S.draft=t.value});
+document.addEventListener('change',e=>{if(e.target.dataset.imp&&e.target.files[0]){S.imp=e.target.files[0].name;render()}});
+document.addEventListener('submit',e=>{e.preventDefault();const c=cur(),t=S.draft.trim();if(!c||!t||c.st!=='HUMAN_HANDLING')return;c.msgs.push(m('h',t,'الآن'));c.up='الآن';S.draft='';render()});
+document.addEventListener('keydown',e=>{if(e.target.id==='dr'&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('#rf').requestSubmit()}});
+render();
+</script>
+</body>
+</html>
