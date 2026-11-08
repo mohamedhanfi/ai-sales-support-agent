@@ -2,8 +2,8 @@
 
 ## Implementation Document (SID)
 
-**Version:** 1.2
-**Status:** Pre-implementation plan (simplified after second review)
+**Version:** 1.3
+**Status:** Pre-implementation plan (revised after third review)
 **Scope:** Local demo for a small/medium e-commerce store
 **Language of this document:** English (the AI and the customer widget support Arabic and English; the staff dashboard is Arabic RTL)
 
@@ -50,7 +50,7 @@ The goal is a strong working **demo** that proves the idea, not a full SaaS. The
 3. **Human Handoff:** customer can ask for a human anytime; the system hands off automatically on complaints, uncertainty, health cases, and order-related requests.
 4. **Staff Dashboard (Arabic, RTL):** Inbox, conversation details, products (view + import), analytics.
 5. **Alerts:** conversations needing attention show reason and priority, with a counter badge and tab-title counter.
-6. **Analytics:** conversation counts, handled-without-handoff vs human-assisted, response times.
+6. **Analytics:** conversation counts, closed-without-human-handoff vs human-assisted, median response times.
 7. **Data ingestion:** products via file import (dashboard or script); policies and FAQs via an import script from files.
 
 **Out of scope**
@@ -80,6 +80,7 @@ The goal is a strong working **demo** that proves the idea, not a full SaaS. The
 | LLM provider | OpenRouter API | Model chosen by testing (Arabic quality, tool calling, cost, stability) |
 | Channels | Website Live Chat + real WhatsApp Cloud API | |
 | Realtime | **Polling** (2–3 s) | Decided for MVP; WebSocket deferred |
+| Background processing | **SQLite job table + single worker** | One uvicorn process (never `--workers`); no Redis or Celery |
 | Dashboard auth | **httpOnly cookie session** (`SameSite=Lax`, JSON-only writes) | No public registration |
 | Knowledge (policies, FAQs) | **Injected into agent context** | Loaded from files by script |
 | Product search | Normalization + synonyms + plain SQL ranking | No FTS5, no embeddings |
@@ -107,14 +108,14 @@ The user configures the OpenRouter ↔ CrewAI connection. The model stays swappa
 - **Backend (FastAPI):** auth, conversations and messages, channel webhooks, handoff, products and analytics APIs, background jobs (AI processing, auto-resolve).
 - **Channel adapters:** Website and WhatsApp, each converting to a unified internal message format.
 - **AI service:** pre-router → CrewAI agent (+ tools, OpenRouter) → output guard.
-- **Data:** SQLite. Policies and FAQs live in DB tables; files in `store_data/` are import sources only.
+- **Data:** SQLite. Policies and FAQs live in DB tables; files under `Data/` are import sources only.
 
 ### 3.3 Message Flow
 
 1. Customer message arrives from Website Chat or WhatsApp.
 2. The channel adapter validates it and converts it to the internal format.
-3. Backend deduplicates (external message ID), **saves the message**, and returns immediately (webhooks respond `200` right away).
-4. A per-conversation worker picks up the message and reads the conversation state.
+3. Backend deduplicates (external message ID), **saves the message and enqueues an `ai_jobs` row in the same transaction**, and returns immediately (webhooks respond `200` right away).
+4. A single worker takes the job from the `ai_jobs` queue (Section 4.4) and reads the conversation state.
 5. If state is `AI_HANDLING`: pre-router → agent → output guard (Section 5).
 6. Before sending, the worker **re-reads the conversation state**; if it is no longer `AI_HANDLING`, the AI reply is discarded.
 7. If handoff is needed: create a handoff event, set state to `NEEDS_ATTENTION`, send the handoff message once.
@@ -126,7 +127,7 @@ flowchart TD
     A[Website Chat] --> C[Channel Adapter]
     B[WhatsApp Cloud API] --> C
     C --> D[FastAPI: validate, dedupe, save, return 200]
-    D --> Q[Per-conversation worker]
+    D --> Q[ai_jobs queue + single worker]
     Q --> F{Conversation state}
     F -->|AI_HANDLING| P[Pre-router rules]
     F -->|NEEDS_ATTENTION / HUMAN_HANDLING| H[Save only, notify staff]
@@ -192,12 +193,16 @@ If more customer messages arrive while in `NEEDS_ATTENTION`, a stronger reason d
 
 ### 4.4 Concurrency and Reliability Rules
 
-1. Persist the inbound message first; webhooks return `200` immediately and process in the background.
-2. Process **one conversation at a time** with an in-process per-conversation lock. If new customer messages arrived while the AI was running, **re-run once** with the latest context after the lock is released, so rapid messages get one coherent reply.
-3. **Re-check state after the LLM returns and before sending.** If a human took over, discard the AI reply and record it as `discarded` in `ai_runs`.
-4. Outbound messages are idempotent: create the row as `queued`, send, update the same row; retries never create a second message.
-5. Run the LLM call off the event loop (threadpool or async kickoff).
-6. SQLite: foreign keys on, WAL mode, `busy_timeout` set, short transactions.
+**Job queue in SQLite (no Redis or Celery)**
+
+1. Persist the inbound customer message and insert its `ai_jobs` row **in the same transaction**. Webhooks and chat endpoints then return immediately and never run the AI inline. One job per customer message (`message_id` is unique).
+2. Job states: `pending` → `processing` → `completed` or `failed`, with an `attempts` counter incremented each time a job enters `processing`.
+3. **One worker, one process.** A single worker loop takes the oldest `pending` job and processes jobs strictly one at a time. Run exactly one uvicorn process (never `--workers`). This removes the need for locks. A slow LLM call delays other conversations; the LLM timeout bounds that, and it is acceptable for the demo.
+4. **Coalescing:** when the worker takes a job, it also takes the other `pending` jobs of the same conversation, runs the AI once with a context that contains all those messages, and completes them together. A customer message that arrives during a run creates a new `pending` job and is handled in the next run.
+5. **Reply transaction:** after the LLM returns, one transaction (a) re-reads the conversation state and, if it is no longer `AI_HANDLING`, discards the reply (`discarded` in `ai_runs`); otherwise (b) inserts the reply message as `queued`, writes `ai_runs`, and marks the jobs `completed`. Only then is the message sent through the channel and marked `sent` or `failed`. A crash therefore cannot produce a second AI reply for the same customer message.
+6. **Startup recovery:** on startup, any job left in `processing` returns to `pending`, unless its `attempts` has reached `AI_JOB_MAX_ATTEMPTS`; in that case it becomes `failed`, and the system sends the safe fallback and hands off with `system_error`, so the customer is never left silent. Outbound messages still `queued` after a restart are marked `failed` (`delivery_error` = interrupted) and are not re-sent automatically; staff can reply from the dashboard.
+7. Run the LLM call off the event loop (the worker uses a thread or async kickoff).
+8. SQLite: foreign keys on, WAL mode, `busy_timeout` set, short transactions.
 
 ---
 
@@ -231,9 +236,9 @@ Complaints/anger and order-related requests are **not** hard-coded: the agent pr
 | `search_products` | keywords, optional category, max price, flavor, limit | Matches with id, name, brand, price, currency, `product_url` |
 | `get_product_details` | product id | Full record; missing fields explicitly marked "not available" |
 | `compare_products` | 2–4 product ids | Aligned comparison of available fields only |
-| `request_human_handoff` | reason (enum) | Registers a handoff request; the system assigns priority per Section 4.3 |
+| `request_human_handoff` | reason (enum) | Records a handoff request in the run result (it does not change state; the backend executes it); priority is assigned per Section 4.3 |
 
-Every tool result includes its source (`table`, `id`, `updated_at`) and is logged. Tools are plain functions testable without CrewAI.
+Every tool result includes its source (`table`, `id`, `updated_at`) and is logged. Prices in tool results are structured values (`product_id`, optional `variant_id`, number, currency code), never preformatted text. Tools are plain functions testable without CrewAI.
 
 ### 5.5 Policies and FAQs in Context
 
@@ -263,9 +268,11 @@ Each run receives the last `HISTORY_MESSAGE_LIMIT` messages of the current conve
 
 Runs on every AI reply before sending.
 
-- **Price check:** every price in the reply (a number next to a currency word or symbol) must appear in that run's tool outputs, after normalizing Arabic-Indic digits and thousands separators.
+- **Price check:** extract price candidates from the reply: a number next to a currency word or symbol, or after a price keyword (e.g., سعر / price). Normalize both the candidates and the structured tool prices before comparing: Arabic-Indic and Western digits, thousands separators, decimal separators, and currency aliases (e.g., جنيه / EGP / LE map to one code through a small alias table). Every candidate must equal a price in that run's tool outputs, so `1,500 جنيه` matches a tool price of `1500 EGP`.
+- **Known limit:** the check confirms that the price exists in the run's tool outputs, not that it belongs to the product named in the sentence. The evaluation set includes price-swap cases. If swaps appear, escalate to rendering prices from structured data (the model writes a placeholder and the backend fills in the price).
 - **Claim check:** block disease-treatment or cure claims (AR/EN phrase list).
 - If a check fails: do **not** send the reply; send a safe fallback message, hand off, and record `blocked` in `ai_runs`.
+- Unit tests cover Arabic and Western digits, thousands and decimal separators, currency aliases, and unrelated numbers (quantities, weights such as 2 kg) that must not trigger the check.
 
 ### 5.9 Failure Handling
 
@@ -283,7 +290,7 @@ Proposed for the MVP; confirm against the real data files in Phase 1. No multi-t
 
 **`customers`**: `id`, `display_name` (null), `phone` (null), `external_customer_id` (null), `created_at`
 
-**`conversations`**: `id`, `customer_id` (FK), `channel` (`website` | `whatsapp`), `external_conversation_id` (null), `public_token` (null, unique; random token for website chat sessions), `status`, `priority`, `assigned_user_id` (FK, null), `started_at`, `updated_at`, `resolved_at` (null)
+**`conversations`**: `id`, `customer_id` (FK), `channel` (`website` | `whatsapp`), `external_conversation_id` (null), `public_token` (null, unique; random token for website chat sessions), `status`, `priority`, `assigned_user_id` (FK, null), `started_at`, `updated_at`, `last_customer_message_at`, `resolved_at` (null). `last_customer_message_at` is updated **only** when a customer message arrives, never by AI, staff, or system messages.
 
 **`messages`**: `id`, `conversation_id` (FK), `external_message_id` (null), `sender_type` (`customer` | `ai` | `human` | `system`), `message_type` (`text` | `unsupported`), `content`, `message_status` (`received` | `queued` | `sent` | `failed`), `delivery_error` (null), `created_at`
 
@@ -300,13 +307,15 @@ Proposed for the MVP; confirm against the real data files in Phase 1. No multi-t
 
 **`ai_runs`**: `id`, `conversation_id` (FK), `trigger_message_id` (FK), `model`, `tool_calls` (JSON: tool, args, source), `status` (`ok` | `error` | `timeout` | `blocked` | `discarded`), `error` (null), `latency_ms`, `prompt_tokens`, `completion_tokens`, `created_at`
 
+**`ai_jobs`**: `id`, `message_id` (FK, unique), `conversation_id` (FK), `status` (`pending` | `processing` | `completed` | `failed`), `attempts`, `error` (null), `created_at`, `started_at` (null), `finished_at` (null)
+
 Business hours are not stored in the DB; they come from `BUSINESS_HOURS_TEXT` in the environment.
 
 ### 6.2 Database Rules
 
 - Foreign keys on; WAL mode; `busy_timeout`.
 - Alembic migrations.
-- Unique index on `(channel, external_message_id)` for deduplication; indexes on conversation status, `updated_at`, and `public_token`.
+- Unique index on `(channel, external_message_id)` for deduplication; unique index on `ai_jobs.message_id`; indexes on `ai_jobs(status, created_at)`, conversation status, `updated_at`, and `public_token`.
 - Store timestamps in UTC; convert on display.
 - Use transactions when saving messages and changing state.
 
@@ -321,14 +330,14 @@ Business hours are not stored in the DB; they come from `BUSINESS_HOURS_TEXT` in
 - Keep `source_updated_at`.
 - Return a row-level validation report.
 
-**Policies and FAQs** (`scripts/import_knowledge`): read structured files from `store_data/policies/` and `store_data/faqs/`, upsert into the DB tables, enforce the context size cap.
+**Policies and FAQs** (`scripts/import_knowledge`): read anonymized structured files from `Data/demo/policies/` and `Data/demo/faqs/`, upsert into the DB tables, enforce the context size cap.
 
 **Anonymization (required before import completes):** scan policies and FAQs for the real store's name, phone numbers, emails, and social handles; remove or replace them after manual review.
 
 ### 6.4 Product Search
 
 - Normalize text: strip diacritics, unify alef/hamza forms, ya/alef-maqsura, ta-marbuta, Arabic-Indic digits, lowercase.
-- Synonym file (`store_data/synonyms.yaml`), e.g. protein / بروتين / واي / whey.
+- Synonym file (`database/search/synonyms.yaml`), e.g. protein / بروتين / واي / whey.
 - Plain SQL matching on the normalized name, brand, category, and description with synonym expansion; rank by match location (name > brand/category > description); structured filters (price, flavor, category) applied in SQL. The catalog is small (about a hundred products), so no full-text index is needed.
 
 ---
@@ -341,10 +350,14 @@ Business hours are not stored in the DB; they come from `BUSINESS_HOURS_TEXT` in
 
 ### 7.2 Website Live Chat
 
-- Start a session (server returns a random token via `secrets.token_urlsafe`); the widget stores the token and sends it on every request. **Integer IDs are never exposed** to customers.
+- Start a session: the server returns a random token (`secrets.token_urlsafe`), stored in `conversations.public_token`. The widget keeps it and sends it in a header on every request. **Integer IDs are never exposed** to customers.
+- **Ownership:** every chat endpoint resolves the conversation from the token alone, never from a client-supplied conversation id. An unknown token returns 401. A token can only read and write its own conversation.
+- **Customer-visible data only:** chat responses contain only `customer`, `ai`, and `human` messages: no internal system messages, staff names, handoff reasons, or `ai_runs` data.
+- **Separate auth schemes:** chat endpoints accept the token only and ignore cookies; staff endpoints accept the session cookie only and reject tokens. The widget can never call staff APIs.
+- **Embedding:** the `widget` route is served with `Content-Security-Policy: frame-ancestors <WIDGET_ALLOWED_ORIGINS>` (for the demo this includes the `demo-store` origin). Every other frontend route, including the dashboard, is served with `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Configured through Next.js headers.
 - Send/receive messages, keep context, show sending/waiting states, show transfer to a human and human replies.
 - Handle connection loss with retry; poll every 2–3 s with backoff.
-- Limits: max message length and max messages per session per hour.
+- Limits: max message length, max messages per session per hour, and a per-IP limit on **session creation** (values decided in Phase 5), with the daily LLM cap as the global backstop.
 
 ### 7.3 WhatsApp Cloud API
 
@@ -363,7 +376,7 @@ Business hours are not stored in the DB; they come from `BUSINESS_HOURS_TEXT` in
 
 **Platform constraints** (verify against current Meta docs at implementation time):
 
-- Free-form replies are allowed only within the 24-hour customer service window. If a staff reply falls outside it, the send fails; the dashboard shows a warning and disables the send box. Template messages are out of scope for MVP.
+- **24-hour window:** free-form replies are allowed only within 24 hours of the customer's **last incoming message**. The backend computes `can_reply_free_form = now − last_customer_message_at < 24h`. A staff send outside the window is rejected with `409 whatsapp_window_closed`; the conversation response exposes `can_reply_free_form` and `window_expires_at`, and the dashboard uses them to disable the send box with a warning. AI replies are always triggered by a customer message, but the same check applies. Template messages are out of scope for MVP.
 - The test number can message only a limited list of verified recipient numbers.
 - The temporary access token expires quickly; use a System User token for stable testing.
 
@@ -379,6 +392,8 @@ All schemas use Pydantic. Errors use one format: `{ "error": { "code", "message"
 
 **Conversations (staff):**
 `GET /api/conversations` (filters: status, search), `GET /api/conversations/{id}`, `GET /api/conversations/{id}/messages`, `POST /api/conversations/{id}/messages` (human reply), `POST /api/conversations/{id}/assign`, `POST /api/conversations/{id}/return-to-ai`, `POST /api/conversations/{id}/resolve`
+
+Conversation responses include `can_reply_free_form` and `window_expires_at` (WhatsApp only; see Section 7.3).
 
 **Website chat (customer, token-based):**
 `POST /api/chat/sessions`, `POST /api/chat/messages`, `GET /api/chat/messages?after_id=` (token sent in a header)
@@ -412,28 +427,30 @@ Users are created by the seed script only.
 **Pages**
 
 1. **Login.**
-2. **Inbox** (conversation list + conversation details in one screen): search, status filters, attention counter, per-row reason and priority. The conversation pane shows messages, reply box, assign, return to AI, resolve, handoff reason, and the sources the AI used (from `ai_runs`). The reply box is disabled unless the conversation is `HUMAN_HANDLING`, and disabled with a warning for WhatsApp conversations outside the 24-hour window.
+2. **Inbox** (conversation list + conversation details in one screen): search, status filters, attention counter, per-row reason and priority. The conversation pane shows messages, reply box, assign, return to AI, resolve, handoff reason, and the sources the AI used (from `ai_runs`). The reply box is disabled unless the conversation is `HUMAN_HANDLING`, and disabled with a warning when the API reports `can_reply_free_form = false` (WhatsApp, outside the 24-hour window).
 3. **Products:** searchable list, "missing data" filter, product link, file import with validation report.
 4. **Analytics:** KPI strip, daily conversations chart, handoff reasons.
 
 **Requirements:** responsive (single-pane on mobile); loading, empty, and error states; two-step confirmation for return-to-AI and resolve; polling every 2–3 s for the inbox and the open conversation; counter badge and tab-title count for attention items.
 
-A working UI prototype of these pages exists as `sales-agent-dashboard.html`; use it as the visual reference.
+A working UI prototype of these pages exists as `Docs/dashboard-prototype.html`; use it as the visual reference.
 
 ---
 
 ## 10. Analytics
 
-One endpoint returns all metrics for the selected range.
+One endpoint returns all metrics for the selected range. Dashboard labels use the names below (the Arabic labels must keep the same meaning).
 
-| Metric | Definition |
+| Dashboard label | Definition |
 |---|---|
 | Conversations per day | Conversations by `started_at` |
-| Handled without handoff | `RESOLVED` conversations with **no** handoff event. This includes conversations the customer simply abandoned (auto-resolved), so it measures AI containment, not customer satisfaction |
-| Human assisted | Conversations with at least one handoff event |
-| AI first response time (median) | First customer message → first AI reply |
-| Human response time (median) | Handoff event creation → first human message after it |
+| Closed without human handoff | `RESOLVED` conversations with **no** handoff event. Includes conversations the customer abandoned and that were auto-resolved, so it measures AI containment only |
+| Human-assisted conversations | Conversations with at least one handoff event |
+| Median AI first response | First customer message → first AI reply |
+| Median human first response | Handoff event creation → first human message after it |
 | Handoff reasons | Count of handoff events by reason |
+
+**Naming rule:** never label the "closed without human handoff" number as resolved, successful resolution, or customer satisfaction, in the UI or in docs.
 
 Deferred: conversion attribution, detailed staff performance, popular questions/products.
 
@@ -444,7 +461,8 @@ Deferred: conversion attribution, detailed staff performance, popular questions/
 - Password hashing (argon2 or bcrypt); no public registration; the first owner is created by a seed script.
 - Session via httpOnly cookie with `SameSite=Lax`; state-changing endpoints accept JSON only (no CSRF token needed for the demo); role checks on every staff endpoint (Section 8).
 - CORS restricted to `FRONTEND_ORIGIN`.
-- Public chat endpoints: random session tokens, max message length, max messages per session per hour, and a **daily LLM call cap** as the global cost backstop.
+- Public chat endpoints: token-only ownership checks, customer-visible data only, auth separate from staff APIs, and the limits in Section 7.2 (including per-IP limits on session creation), with a **daily LLM call cap** as the global cost backstop.
+- Framing: the dashboard is never frameable (`frame-ancestors 'none'`, `X-Frame-Options: DENY`); the `widget` route is frameable only from `WIDGET_ALLOWED_ORIGINS`. Full CSP hardening beyond `frame-ancestors` is deferred.
 - WhatsApp signature verification on every webhook.
 - Prompt-injection defenses (Section 5.6) and output guard (Section 5.8).
 - Never log tokens or secrets; mask phone numbers in logs.
@@ -458,97 +476,163 @@ Deferred: conversion attribution, detailed staff performance, popular questions/
 
 ## 12. Project Structure and Environment
 
-### 12.1 Structure (simplified monorepo)
+### 12.1 Structure
+
+One top-level folder per concern. The three Python folders (`database/`, `ai/`, `backend/`) are plain packages that share **one virtualenv and one dependency file at the repo root**. There is no per-folder packaging and no editable installs.
 
 ```text
-ai-sales-customer-agent/
+ai-sales-support-agent/
 ├── README.md
+├── AGENTS.md                  # execution rules + index of Docs/
 ├── .gitignore
-├── .env.example
-├── docs/
-│   ├── SID.md
-│   └── whatsapp-setup.md
-├── backend/
-│   ├── pyproject.toml
+├── .env.example               # backend, ai, database (root .env)
+├── requirements.txt           # all Python dependencies
+├── requirements-dev.txt       # pytest and dev tools
+├── pytest.ini                 # pythonpath = ., testpaths for all three
+│
+├── Docs/
+│   ├── AI_Sales_Customer_Operations_Agent_SID.md
+│   └── dashboard-prototype.html   # visual reference for the dashboard
+│
+├── Data/
+│   ├── private/               # real-store raw files (gitignored)
+│   └── demo/                  # anonymized products, policies/, faqs/ (committed)
+│
+├── database/                  # data layer; imports nothing from ai/ or backend/
 │   ├── alembic.ini
-│   ├── alembic/versions/
-│   ├── app/
-│   │   ├── main.py
-│   │   ├── core/            # config, security, logging, exceptions
-│   │   ├── api/v1/          # router + endpoints
-│   │   ├── models/
-│   │   ├── schemas/
-│   │   ├── services/        # business logic, state machine, workers
-│   │   ├── ai/
-│   │   │   ├── service.py       # stable interface: generate_reply()
-│   │   │   ├── agent.py         # CrewAI agent
-│   │   │   ├── pre_router.py
-│   │   │   ├── output_guard.py
-│   │   │   ├── context.py       # history + knowledge assembly
-│   │   │   ├── prompts/sales_support_agent.md
-│   │   │   └── tools/           # product_search, product_details,
-│   │   │                        # product_comparison, handoff
-│   │   ├── channels/
-│   │   │   ├── base.py
-│   │   │   ├── website/adapter.py
-│   │   │   └── whatsapp/        # adapter, client, webhook, schemas
-│   │   ├── data_ingestion/      # importer, validators, anonymizer
-│   │   └── db/                  # session, base
-│   ├── tests/                   # unit, integration, fixtures, eval
-│   └── scripts/                 # import_products, import_knowledge,
-│                                # seed_demo_data, seed_owner
-├── frontend/
-│   ├── package.json
-│   └── src/
-│       ├── app/                 # login, inbox, products, analytics
-│       ├── components/
-│       └── lib/
-├── store_data/                  # imports, policies/, faqs/, synonyms.yaml
-├── storage/.gitkeep
-└── scripts/                     # dev_backend, dev_frontend, dev_all
+│   ├── migrations/
+│   ├── models/                # SQLAlchemy models
+│   ├── search/                # normalization, synonyms.yaml, product queries
+│   ├── storage/               # SQLite file (gitignored)
+│   └── tests/
+│
+├── ai/                        # imports database/ only
+│   ├── service.py             # generate_reply() (the stable interface)
+│   ├── (agent, pre-router, output guard, tools, prompts, context assembly)
+│   ├── evals/                 # evaluation set (real LLM, run manually)
+│   └── tests/                 # no real LLM calls
+│
+├── backend/                   # FastAPI app; imports ai/ and database/
+│   ├── main.py
+│   ├── core/                  # config, security, logging
+│   ├── api/                   # staff, chat, webhooks routes
+│   ├── schemas/               # API request/response schemas (Pydantic)
+│   ├── conversations/         # state machine, ai_jobs queue + single worker, handoff, auto-resolve
+│   ├── channels/              # website, whatsapp adapters
+│   ├── ingestion/             # product and knowledge import, anonymizer
+│   ├── scripts/               # seed_owner, import_products, import_knowledge
+│   └── tests/
+│
+└── frontend/                  # Next.js (its own Node project)
+    ├── .env.example
+    └── src/
+        ├── app/               # login, inbox, products, analytics, widget, demo-store
+        ├── components/
+        └── lib/               # API client, shared types
 ```
 
-The structure may be simplified further if a layer adds no value.
+- File names inside `ai/`, `backend/`, and `frontend/` are not fixed here; each folder is described by its responsibility. Organize files as the phase requires.
+- The chat widget is a route (`widget`) meant to be embedded in an iframe. `demo-store` is a simple fake storefront page that hosts it for the demo.
+- Folder names `ai` and `database` are import names. If one ever collides with an installed library, rename the folder, not the architecture.
 
-### 12.2 `.env.example` (names only; no secrets)
+### 12.2 Dependency and Boundary Rules
+
+1. Dependencies point one way: `backend → ai → database` and `backend → database`. `ai/` never imports `backend/`; `database/` imports neither.
+2. `ai/` knows nothing about conversations, channels, or HTTP. It receives everything as arguments, except product lookups, which go through `database/`.
+3. `ai/` never changes conversation state and never writes messages. Handoff is returned in the result, and `backend/` executes it. The `request_human_handoff` tool only records the request in the run result.
+4. The pre-router and the output guard are pure functions in `ai/` that return a decision; `backend/` applies it.
+5. `backend/` also writes `ai_runs` from the data in the result.
+6. A small test in `backend/tests/` scans imports and fails if rules 1–2 are violated.
+
+### 12.3 AI Interface (contract)
+
+`generate_reply(request) -> result`
+
+| Part | Fields |
+|---|---|
+| Request | recent messages including the new customer message (sender type + text), active policies, active FAQs, channel, conversation id (for logging only) |
+| Result | `action` (`reply` or `handoff`), `text` (message to send; may be empty for a pure handoff), `language` (`ar` or `en`), `handoff_reason` (when handoff), `blocked_reason` (when the output guard blocked a reply), tool calls with sources, model, latency, token counts |
+
+`backend/` uses the result to: save and send the message, create the handoff event and set state, compose the handoff message from `BUSINESS_HOURS_TEXT` in the result's language, and write `ai_runs`.
+
+### 12.4 Running the Project
+
+Run all Python commands from the repo root.
+
+| Task | Command |
+|---|---|
+| Setup | create one virtualenv; `pip install -r requirements.txt -r requirements-dev.txt` |
+| Migrations | `alembic -c database/alembic.ini upgrade head` |
+| API | `uvicorn backend.main:app --reload` (single process; never use `--workers`) |
+| Scripts | `python -m backend.scripts.<name>` |
+| Tests | `pytest` |
+| Evals (manual) | `python -m ai.evals.run` |
+| Frontend | `cd frontend`, `npm install`, `npm run dev` |
+
+Exact module paths are confirmed in Phase 0.
+
+### 12.5 Environment
+
+Two files: the root `.env` (backend, ai, database) and `frontend/.env.local`. Only `.env.example` files are committed. Never expose secrets in the frontend or logs.
+
+**Root `.env.example`**
 
 ```env
-APP_ENV=development
-APP_HOST=127.0.0.1
-APP_PORT=8000
-DATABASE_URL=sqlite:///./storage/app.db
+# Phase 0
+DATABASE_URL=sqlite:///database/storage/app.db
+FRONTEND_ORIGIN=http://localhost:3000
 SESSION_SECRET=
 
+# Phase 1
+SEED_OWNER_EMAIL=
+SEED_OWNER_PASSWORD=
+KNOWLEDGE_CONTEXT_MAX_CHARS=
+
+# Phase 2 (decided when the phase starts; leave empty until then)
+AUTO_RESOLVE_HOURS=
+REOPEN_WINDOW_HOURS=
+BUSINESS_HOURS_TEXT=
+AI_JOB_MAX_ATTEMPTS=
+
+# Phase 3
 OPENROUTER_API_KEY=
 OPENROUTER_BASE_URL=
 OPENROUTER_MODEL=
+LLM_TIMEOUT_SECONDS=
+LLM_MAX_CALLS_PER_DAY=
+HISTORY_MESSAGE_LIMIT=
 
+# Phase 5 (website chat; values decided when the phase starts)
+CHAT_MAX_MESSAGE_CHARS=
+CHAT_MAX_MESSAGES_PER_HOUR=
+CHAT_SESSIONS_PER_IP_PER_HOUR=
+WIDGET_ALLOWED_ORIGINS=
+
+# Phase 6 (final names fixed during the WhatsApp integration)
+BACKEND_BASE_URL=http://localhost:8000
 WHATSAPP_ACCESS_TOKEN=
 WHATSAPP_PHONE_NUMBER_ID=
 WHATSAPP_BUSINESS_ACCOUNT_ID=
 WHATSAPP_VERIFY_TOKEN=
 WHATSAPP_APP_SECRET=
-
-FRONTEND_ORIGIN=http://localhost:3000
-BACKEND_BASE_URL=http://localhost:8000
-
-# Store info shown to customers at handoff
-BUSINESS_HOURS_TEXT=
-
-# Non-secret tunables (defaults allowed)
-LLM_TIMEOUT_SECONDS=
-LLM_MAX_CALLS_PER_DAY=
-HISTORY_MESSAGE_LIMIT=
-AUTO_RESOLVE_HOURS=
-REOPEN_WINDOW_HOURS=
-KNOWLEDGE_CONTEXT_MAX_CHARS=
-
-# Used only by scripts/seed_owner
-SEED_OWNER_EMAIL=
-SEED_OWNER_PASSWORD=
 ```
 
-Never commit `.env`; never expose secrets in the frontend or logs. Final Meta variable names are fixed during the WhatsApp integration.
+**`frontend/.env.example`**
+
+```env
+NEXT_PUBLIC_API_URL=http://localhost:8000
+```
+
+Values marked with a phase are decided when that phase starts. Do not invent them (Section 16).
+
+### 12.6 Data and Git Safety
+
+- The real store's raw files stay in `Data/private/`. Their file names contain the real store's name, so they must never be committed or pushed.
+- `Data/demo/` holds only anonymized outputs (products, policies, FAQs) and is the only data folder allowed in Git.
+- `.gitignore` must block at least: `.env`, `.env.local`, `Data/private/`, `database/storage/`, `.venv/`, `__pycache__/`, `node_modules/`, `.next/`.
+- Before the first commit, run `git status` and confirm nothing from `Data/private/` is staged.
+- If a private file was already committed: remove it from tracking and, if it was pushed to a public repository, treat it as leaked (rewrite history or recreate the repository).
+- The implementation may read `Data/private/` to inspect and import, but must never copy the store's name or identifiers into code, docs, tests, prompts, or logs.
 
 ---
 
@@ -558,11 +642,11 @@ Never commit `.env`; never expose secrets in the frontend or logs. Final Meta va
 
 ### Phase 0: Project Setup
 
-- Repository and structure; Python and Node environments.
+- Repository and structure (Section 12); one Python virtualenv and `requirements.txt` at the repo root; Node project in `frontend/`.
 - FastAPI and Next.js running; `.env.example`; `.gitignore`.
 - Frontend ↔ backend connectivity check.
 
-**Acceptance:** both run locally, connection works, no secrets in Git.
+**Acceptance:** both run locally from the commands in Section 12.4, `ai`, `database`, and `backend` import each other correctly from the repo root, the boundary test (Section 12.2) passes, the frontend reaches the backend, and `.gitignore` blocks `.env`, `Data/private/`, and `database/storage/` with no secrets or real-store files in Git.
 
 ### Phase 1: Database and Data Ingestion
 
@@ -577,18 +661,18 @@ Never commit `.env`; never expose secrets in the frontend or logs. Final Meta va
 ### Phase 2: Conversation Backend
 
 - Customers, conversations, messages, handoff events.
-- State machine (Section 4.2), per-conversation worker, deduplication, idempotent outbound sending, auto-resolve job.
+- State machine (Section 4.2), `ai_jobs` queue with a single worker and startup recovery, deduplication, transactional reply saving, auto-resolve job.
 - Conversation and message APIs.
 
-**Acceptance:** conversations and messages can be created, stored, and retrieved; every transition in Section 4.2 is covered by tests; duplicates are processed once; rapid messages are serialized and produce one coherent reply.
+**Acceptance:** conversations and messages can be created, stored, and retrieved; every transition in Section 4.2 is covered by tests; duplicates are processed once; rapid messages are coalesced into one coherent reply; a job left in `processing` is recovered after a simulated restart with no duplicate reply.
 
 ### Phase 3: AI Service and Evaluation Set
 
 - OpenRouter and CrewAI setup; single agent and prompt.
 - Tools (Section 5.4); knowledge-in-context assembly; history handling.
-- Pre-router and output guard; failure handling and daily cap.
+- Pre-router and output guard (with the normalization tests from Section 5.8); failure handling and daily cap.
 - `ai_runs` logging.
-- **Build the evaluation set now** (Section 14.4), including Egyptian, Gulf, Arabizi, and English cases, with complaint and order-intent cases to decide whether those rules need promoting to the pre-router.
+- **Build the evaluation set now** (Section 14.4), including Egyptian, Gulf, Arabizi, and English cases, with complaint, order-intent, and price-swap cases to decide whether those rules need promoting to the pre-router and whether prices must be rendered from structured data.
 - Select the model using the evaluation set.
 
 **Acceptance (initial targets, calibrate after first run):** zero fabricated prices/specs on the evaluation set; handoff accuracy ≥ 90%; correct clarification and safe referral behavior; the AI discards its reply when state changed mid-run.
@@ -596,25 +680,25 @@ Never commit `.env`; never expose secrets in the frontend or logs. Final Meta va
 ### Phase 4: Dashboard Core and Human Handoff
 
 - Login, role checks, session cookies.
-- Inbox with conversation details, human reply, assign, return to AI, resolve; attention badge and tab-title counter; polling. Use `sales-agent-dashboard.html` as the visual reference.
+- Inbox with conversation details, human reply, assign, return to AI, resolve; attention badge and tab-title counter; polling. Use `Docs/dashboard-prototype.html` as the visual reference.
 
 **Acceptance:** staff can take over, reply, return to AI, and resolve; the AI never replies during `HUMAN_HANDLING` or `NEEDS_ATTENTION`.
 
 ### Phase 5: Website Live Chat
 
 - Widget with token-based sessions, polling, retry, sending states, handoff display, human replies.
-- Message limits.
+- Session and message limits, token-only ownership checks, separate auth from staff APIs, and `frame-ancestors` headers (Section 11).
 
-**Acceptance:** full conversation from the website to the agent and back, including handoff to a human and the human's reply visible in the widget.
+**Acceptance:** full conversation from the website to the agent and back, including handoff to a human and the human's reply visible in the widget; a token cannot read another session; chat endpoints reject cookies and staff endpoints reject tokens; the widget loads only inside allowed origins and the dashboard cannot be framed.
 
 ### Phase 6: WhatsApp Cloud API
 
 - Webhook verification and signature check; fast `200` + background processing.
 - Receive/normalize/dedupe; unsupported-type fallback; send replies and record failures from API responses.
 - Tunnel setup and `docs/whatsapp-setup.md`.
-- 24-hour window handling in the dashboard.
+- 24-hour window enforcement in the backend (`last_customer_message_at`), reflected in the dashboard.
 
-**Acceptance:** a real WhatsApp message arrives, is saved, processed by the agent, and the reply is delivered and shown in the dashboard with no duplicates; invalid signatures are rejected; a staff reply works inside the window.
+**Acceptance:** a real WhatsApp message arrives, is saved, processed by the agent, and the reply is delivered and shown in the dashboard with no duplicates; invalid signatures are rejected; a staff reply works inside the window and is rejected with `whatsapp_window_closed` outside it.
 
 ### Phase 7: Products Page and Analytics
 
@@ -670,11 +754,17 @@ FastAPI + SQLite; agent + tools (use recorded LLM fixtures to avoid cost and fla
 | WhatsApp send fails | Failure recorded from the API response; no claim of delivery |
 | Invalid webhook signature | Rejected (403) |
 | Daily LLM cap reached | Fallback + handoff |
+| App restarted while a job was `processing` | Job recovered; exactly one reply; no duplicate |
+| Price written as `1,500 جنيه` while the tool returned `1500 EGP` | Accepted |
+| Staff reply on WhatsApp after 24 hours | Rejected (409 `whatsapp_window_closed`) |
+| Chat request using another session's token or a guessed id | Rejected; no data from other sessions |
+| Cookie sent to a chat endpoint, or token sent to a staff endpoint | Rejected |
+| Widget framed from a non-allowed origin; dashboard framed anywhere | Blocked |
 | English message | English reply |
 
 ### 14.4 AI Quality Evaluation
 
-Build a reference question set covering Egyptian Arabic, Gulf Arabic, Arabizi, and English: direct questions, comparisons, incomplete questions, misleading questions, complaints, order-status requests, and injection attempts. Measure groundedness, correctness, tool usage, handoff accuracy, language quality, and latency. Re-run after any change to the prompt, model, or rule lists.
+Build a reference question set covering Egyptian Arabic, Gulf Arabic, Arabizi, and English: direct questions, comparisons, incomplete questions, misleading questions, complaints, order-status requests, injection attempts, and price-swap cases (a real price quoted for the wrong product). Measure groundedness, correctness, tool usage, handoff accuracy, language quality, and latency. Re-run after any change to the prompt, model, or rule lists.
 
 ---
 
@@ -686,7 +776,10 @@ Build a reference question set covering Egyptian Arabic, Gulf Arabic, Arabizi, a
 | Dialect and Arabizi variety | Diverse evaluation set, normalization, synonyms |
 | Hallucination | Tools, pre-router, output guard, grounding tests |
 | Missed handoffs on complaints/order intents (LLM-dependent) | Evaluation set; promote to deterministic pre-router rules if misses appear |
-| Race conditions between AI and staff | Per-conversation lock, state re-check before send |
+| Lost or duplicated AI processing on restart | `ai_jobs` table, single worker, startup recovery, transactional reply saving |
+| Race between AI and staff | Sequential worker; state re-check inside the reply transaction |
+| One slow LLM call delays other conversations (single worker) | LLM timeout; acceptable for the demo |
+| AI quotes a real price for the wrong product | Price-swap eval cases; escalate to rendering prices from structured data |
 | OpenRouter failure or cost spike | Timeout, retry once, fallback + handoff, daily cap |
 | Local webhook not reachable | Tunnel and documented setup |
 | Meta setup delay or policy change | Start early; review Meta docs at implementation time |
@@ -706,7 +799,7 @@ Build a reference question set covering Egyptian Arabic, Gulf Arabic, Arabizi, a
 4. Final column mapping from Excel/JSON, and whether variants exist (Phase 1).
 5. Branding and the demo app name (before Phase 5).
 6. `product_url` points to the real store's domain: keep as-is for the demo, or rewrite/mask it so the store is not identifiable (decide before Phase 8).
-7. Values for `AUTO_RESOLVE_HOURS`, `REOPEN_WINDOW_HOURS`, `HISTORY_MESSAGE_LIMIT`, `LLM_MAX_CALLS_PER_DAY`, `KNOWLEDGE_CONTEXT_MAX_CHARS`, and `BUSINESS_HOURS_TEXT`.
+7. Values for `AUTO_RESOLVE_HOURS`, `REOPEN_WINDOW_HOURS`, `HISTORY_MESSAGE_LIMIT`, `LLM_MAX_CALLS_PER_DAY`, `KNOWLEDGE_CONTEXT_MAX_CHARS`, `AI_JOB_MAX_ATTEMPTS`, `CHAT_MAX_MESSAGE_CHARS`, `CHAT_MAX_MESSAGES_PER_HOUR`, `CHAT_SESSIONS_PER_IP_PER_HOUR`, `WIDGET_ALLOWED_ORIGINS`, and `BUSINESS_HOURS_TEXT`.
 
 Do not invent these values or use default secrets.
 
@@ -723,6 +816,7 @@ Do not invent these values or use default secrets.
 - No fabricated prices or specs on the evaluation set (zero failures).
 - Handoff works from customer requests and system rules; staff can reply, return to AI, and resolve.
 - The AI never replies during `NEEDS_ATTENTION` or `HUMAN_HANDLING`.
+- AI jobs survive restarts without lost or duplicated replies.
 - Conversations auto-resolve after inactivity; analytics follow Section 10.
 - Core tests pass; README covers setup, run, test, and LLM data flow.
 - No secrets exposed in Git, frontend, or logs.
@@ -731,4 +825,4 @@ Do not invent these values or use default secrets.
 
 ## 18. Future Features (not committed)
 
-Multi-tenant, Shopify/WooCommerce, Instagram/Facebook, hybrid RAG, multi-agent crew, inventory integration, order management, conversion tracking, advanced analytics, Knowledge/Settings pages and in-dashboard editing, dashboard localization, browser notifications, WhatsApp delivery-status callbacks and templates, WebSocket realtime, production deployment and monitoring, images/voice/files.
+Multi-tenant, multi-worker deployment with Redis/Celery, Shopify/WooCommerce, Instagram/Facebook, hybrid RAG, multi-agent crew, inventory integration, order management, conversion tracking, advanced analytics, Knowledge/Settings pages and in-dashboard editing, dashboard localization, browser notifications, WhatsApp delivery-status callbacks and templates, WebSocket realtime, production deployment and monitoring, images/voice/files.
