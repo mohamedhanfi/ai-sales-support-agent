@@ -1,0 +1,37 @@
+# Environment files (only .env.example files are committed)
+.env
+.env.*
+!.env.example
+frontend/.env.local
+
+# Real-store raw files and local databases
+Data/private/
+database/storage/*
+!database/storage/.gitkeep
+*.sqlite
+*.sqlite3
+*.db
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
