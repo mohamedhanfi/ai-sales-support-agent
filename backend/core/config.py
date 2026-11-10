@@ -26,6 +26,15 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///database/storage/app.db"
     frontend_origin: str = "http://localhost:3000"
 
+    # Phase 1. No default on purpose: the knowledge importer must fail loudly
+    # when the value is missing (SID 5.5 / Open Item 7).
+    knowledge_context_max_chars: int | None = None
+
+    # Phase 1 seed script only. Never commit real values.
+    seed_owner_email: str | None = None
+    seed_owner_password: str | None = None
+    seed_owner_name: str | None = None
+
 
 settings = Settings()
 

@@ -1,13 +1,20 @@
-"""SQLAlchemy declarative base.
+"""SQLAlchemy models for Phase 1.
 
-Phase 0 exposes the base only; tables arrive in Phase 1.
+Importing this package registers every table on ``Base.metadata`` so Alembic
+autogenerate and the test fixtures see the full schema.
 """
 
-from sqlalchemy.orm import DeclarativeBase
+from database.models.base import Base, utcnow
+from database.models.knowledge import Faq, StorePolicy
+from database.models.product import Product, ProductVariant
+from database.models.user import User
 
-
-class Base(DeclarativeBase):
-    """Base class for all ORM models."""
-
-
-__all__ = ["Base"]
+__all__ = [
+    "Base",
+    "Faq",
+    "Product",
+    "ProductVariant",
+    "StorePolicy",
+    "User",
+    "utcnow",
+]

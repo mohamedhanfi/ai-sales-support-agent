@@ -1,1 +1,161 @@
-# Product search synonyms (ar/en/arabizi) are added in Phase 1.
+# Product search synonyms (Arabic / English / common Arabizi).
+#
+# Terms are normalized at load time with database.search.normalize.normalize,
+# so write them in their natural spelling. Multi-word terms are kept for
+# documentation and future phrase matching; token expansion uses the
+# single-word terms.
+#
+# This file must never contain store-specific names or identifiers.
+
+groups:
+  - name: protein
+    terms:
+      - بروتين
+      - واي
+      - واي بروتين
+      - whey
+      - whey protein
+      - protein
+      - protien
+
+  - name: creatine
+    terms:
+      - كرياتين
+      - كراتين
+      - كريتين
+      - creatine
+      - creatin
+      - kreatin
+
+  - name: mass_gainer
+    terms:
+      - ماس جينر
+      - ماس
+      - جينر
+      - ضخامة
+      - mass gainer
+      - mass
+      - gainer
+
+  - name: amino_acids
+    terms:
+      - أحماض أمينية
+      - احماض امينيه
+      - امينو
+      - amino acids
+      - amino
+      - acids
+
+  - name: eaa
+    terms:
+      - eaa
+
+  - name: bcaa
+    terms:
+      - bcaa
+
+  - name: pre_workout
+    terms:
+      - محفزات الطاقة
+      - محفز طاقة
+      - بري ورك اوت
+      - pre workout
+      - pre-workout
+      - preworkout
+      - energy
+
+  - name: vitamins
+    terms:
+      - فيتامينات
+      - فيتامين
+      - معادن
+      - vitamins
+      - vitamin
+      - minerals
+
+  - name: carbs
+    terms:
+      - كارب
+      - كربوهيدرات
+      - carbs
+      - carb
+      - carbohydrates
+
+  - name: fat_burners
+    terms:
+      - حوارق الدهون
+      - حارق دهون
+      - حرق الدهون
+      - تنشيف
+      - fat burners
+      - fat burner
+      - cutting
+
+  - name: snacks
+    terms:
+      - سناكس
+      - سناك
+      - وجبات خفيفة
+      - snacks
+      - snack
+
+  - name: accessories
+    terms:
+      - اكسسوارات
+      - أدوات رياضية
+      - accessories
+      - accessory
+
+  - name: shaker
+    terms:
+      - شيكر
+      - شيكر بوتل
+      - بوتل
+      - shaker
+      - bottle
+
+  - name: straps
+    terms:
+      - شداد
+      - أحزمة
+      - straps
+      - lifting straps
+
+  - name: flavor
+    terms:
+      - طعم
+      - نكهة
+      - نكهات
+      - flavor
+      - flavour
+      - flavors
+
+  - name: size_serving
+    terms:
+      - حجم
+      - مقاس
+      - جرعة
+      - serving
+      - servings
+      - scoop
+      - سكوب
+
+  - name: box_offer
+    terms:
+      - بوكس
+      - بوكسات
+      - عرض
+      - عروض
+      - box
+      - bundle
+      - offer
+      - package
+
+  # Currency aliases are mainly for the price guard (SID 5.8); they are kept
+  # in this file because they were approved together with the search groups.
+  - name: currency
+    terms:
+      - جنيه
+      - ج.م
+      - egp
+      - le
