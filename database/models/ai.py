@@ -1,0 +1,94 @@
+"""AI run and job records (SID 6.1, 4.4)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from database.models.base import Base, utcnow
+
+# Valid AI run statuses (SID 6.1).
+AI_RUN_STATUSES = ("ok", "error", "timeout", "blocked", "discarded")
+
+# Valid AI job statuses (SID 4.4).
+AI_JOB_STATUSES = ("pending", "processing", "completed", "failed")
+
+
+class AiRun(Base):
+    """A single execution of the AI service for one trigger message."""
+
+    __tablename__ = "ai_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ok', 'error', 'timeout', 'blocked', 'discarded')",
+            name="ck_ai_runs_status",
+        ),
+        Index("ix_ai_runs_conversation_id", "conversation_id"),
+        Index("ix_ai_runs_created_at", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    trigger_message_id: Mapped[int] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), nullable=False
+    )
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    tool_calls: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(nullable=True)
+    prompt_tokens: Mapped[int | None] = mapped_column(nullable=True)
+    completion_tokens: Mapped[int | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    conversation: Mapped["Conversation"] = relationship(back_populates="ai_runs")
+
+
+class AiJob(Base):
+    """One queued AI processing job for one customer message (SID 4.4)."""
+
+    __tablename__ = "ai_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'completed', 'failed')",
+            name="ck_ai_jobs_status",
+        ),
+        Index("ix_ai_jobs_status_created_at", "status", "created_at"),
+        Index("ix_ai_jobs_message_id", "message_id", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    attempts: Mapped[int] = mapped_column(default=0, nullable=False)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    message: Mapped["Message"] = relationship()
+    conversation: Mapped["Conversation"] = relationship(back_populates="ai_jobs")
+
+
+__all__ = [
+    "AiRun",
+    "AiJob",
+    "AI_RUN_STATUSES",
+    "AI_JOB_STATUSES",
+]
