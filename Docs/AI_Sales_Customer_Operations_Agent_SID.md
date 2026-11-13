@@ -32,7 +32,7 @@ These rules apply to whoever implements this document (human or coding agent).
 
 An AI system for e-commerce stores that combines customer support and sales assistance over **Website Live Chat** and **WhatsApp Business**. It helps customers understand and compare products, answers questions about prices and store policies, and hands the conversation to a human when needed.
 
-The goal is a strong working **demo** that proves the idea, not a full SaaS. The system starts with a **single agent** (CrewAI) and a modular design that allows adding agents and channels later without a rebuild.
+The goal is a strong working **demo** that proves the idea, not a full SaaS. The system starts with a **single agent** (a small direct tool-calling loop, no agent framework) and a modular design that allows adding agents and channels later without a rebuild.
 
 ### 1.2 Target Market and Demo Dataset
 
@@ -76,7 +76,7 @@ The goal is a strong working **demo** that proves the idea, not a full SaaS. The
 | Frontend | Next.js + React + Tailwind CSS | Dashboard is Arabic RTL only |
 | Backend | FastAPI + Python | |
 | Database | SQLite + Alembic | WAL mode enabled |
-| Agent framework | CrewAI | Single agent + tools, isolated behind a stable interface |
+| Agent runtime | Direct tool-calling loop over OpenRouter (`httpx`) | No agent framework; single agent + tools, isolated behind a stable interface |
 | LLM provider | OpenRouter API | Model chosen by testing (Arabic quality, tool calling, cost, stability) |
 | Channels | Website Live Chat + real WhatsApp Cloud API | |
 | Realtime | **Polling** (2–3 s) | Decided for MVP; WebSocket deferred |
@@ -87,7 +87,7 @@ The goal is a strong working **demo** that proves the idea, not a full SaaS. The
 | Data ingestion | Product file import; knowledge import script | |
 | Deployment | Local demo | Not a production multi-customer setup |
 
-The user configures the OpenRouter ↔ CrewAI connection. The model stays swappable from config.
+The user configures the OpenRouter connection (base URL, API key, model). The model stays swappable from config; no agent framework is involved.
 
 ---
 
@@ -97,9 +97,9 @@ The user configures the OpenRouter ↔ CrewAI connection. The model stays swappa
 
 - Frontend and backend are separated by APIs.
 - Channel adapters are separated from conversation and AI logic.
-- The AI service is separated from the database; tools are independent and testable without CrewAI.
+- The AI service is separated from the database; tools are independent and testable without an agent framework.
 - Modular without overengineering (no extra layers that add no value).
-- The AI service exposes one stable interface (`generate_reply(...)`); the rest of the system never depends on CrewAI internals.
+- The AI service exposes one stable interface (`generate_reply(...)`); the rest of the system never depends on the agent runtime internals.
 - No API keys or secrets in the frontend, logs, or Git.
 
 ### 3.2 Components
@@ -107,7 +107,7 @@ The user configures the OpenRouter ↔ CrewAI connection. The model stays swappa
 - **Frontend:** staff dashboard (Inbox, conversation details, products, analytics) and the website chat widget.
 - **Backend (FastAPI):** auth, conversations and messages, channel webhooks, handoff, products and analytics APIs, background jobs (AI processing, auto-resolve).
 - **Channel adapters:** Website and WhatsApp, each converting to a unified internal message format.
-- **AI service:** pre-router → CrewAI agent (+ tools, OpenRouter) → output guard.
+- **AI service:** pre-router → tool-calling agent loop (+ tools, OpenRouter) → output guard.
 - **Data:** SQLite. Policies and FAQs live in DB tables; files under `Data/` are import sources only.
 
 ### 3.3 Message Flow
@@ -119,7 +119,7 @@ The user configures the OpenRouter ↔ CrewAI connection. The model stays swappa
 5. If state is `AI_HANDLING`: pre-router → agent → output guard (Section 5).
 6. Before sending, the worker **re-reads the conversation state**; if it is no longer `AI_HANDLING`, the AI reply is discarded.
 7. If handoff is needed: create a handoff event, set state to `NEEDS_ATTENTION`, send the handoff message once.
-8. Reply is saved as `queued`, sent through the original channel, then marked `sent` or `failed`.
+8. The reply is saved: **website** replies are `sent` immediately (the widget reads them from the database by polling, there is no external delivery); **WhatsApp** replies are saved as `queued`, sent through the Cloud API, then marked `sent` or `failed`.
 9. The dashboard and widget see updates via polling.
 
 ```mermaid
@@ -132,7 +132,7 @@ flowchart TD
     F -->|AI_HANDLING| P[Pre-router rules]
     F -->|NEEDS_ATTENTION / HUMAN_HANDLING| H[Save only, notify staff]
     P -->|handoff / fallback| HO[Handoff + template reply]
-    P -->|pass| G[CrewAI Agent]
+    P -->|pass| G[Agent: tool-calling loop]
     G --> I[OpenRouter LLM]
     G --> T[Product tools / Handoff tool]
     T --> M[(SQLite)]
@@ -197,10 +197,10 @@ If more customer messages arrive while in `NEEDS_ATTENTION`, a stronger reason d
 
 1. Persist the inbound customer message and insert its `ai_jobs` row **in the same transaction**. Webhooks and chat endpoints then return immediately and never run the AI inline. One job per customer message (`message_id` is unique).
 2. Job states: `pending` → `processing` → `completed` or `failed`, with an `attempts` counter incremented each time a job enters `processing`.
-3. **One worker, one process.** A single worker loop takes the oldest `pending` job and processes jobs strictly one at a time. Run exactly one uvicorn process (never `--workers`). This removes the need for locks. A slow LLM call delays other conversations; the LLM timeout bounds that, and it is acceptable for the demo.
+3. **One worker, one process.** A single worker loop takes the oldest `pending` job and processes jobs strictly one at a time. Run exactly one uvicorn process (never `--workers`). This removes the need for locks. A slow LLM call delays other conversations; the LLM timeout bounds that, and it is acceptable for the demo. The worker starts automatically with the API process when every required Phase 2 and Phase 3 variable is set; otherwise the API logs one warning naming the missing variables and does not start the worker.
 4. **Coalescing:** when the worker takes a job, it also takes the other `pending` jobs of the same conversation, runs the AI once with a context that contains all those messages, and completes them together. A customer message that arrives during a run creates a new `pending` job and is handled in the next run.
-5. **Reply transaction:** after the LLM returns, one transaction (a) re-reads the conversation state and, if it is no longer `AI_HANDLING`, discards the reply (`discarded` in `ai_runs`); otherwise (b) inserts the reply message as `queued`, writes `ai_runs`, and marks the jobs `completed`. Only then is the message sent through the channel and marked `sent` or `failed`. A crash therefore cannot produce a second AI reply for the same customer message.
-6. **Startup recovery:** on startup, any job left in `processing` returns to `pending`, unless its `attempts` has reached `AI_JOB_MAX_ATTEMPTS`; in that case it becomes `failed`, and the system sends the safe fallback and hands off with `system_error`, so the customer is never left silent. Outbound messages still `queued` after a restart are marked `failed` (`delivery_error` = interrupted) and are not re-sent automatically; staff can reply from the dashboard.
+5. **Reply transaction:** after the LLM returns, one transaction (a) re-reads the conversation state and, if it is no longer `AI_HANDLING`, discards the reply (`discarded` in `ai_runs`); otherwise (b) inserts the reply message, writes `ai_runs`, and marks the jobs `completed`. Website replies are stored as `sent` immediately; WhatsApp replies are stored as `queued` and become `sent` or `failed` only after the channel adapter calls the send API. A crash therefore cannot produce a second AI reply for the same customer message.
+6. **Startup recovery:** on startup, any job left in `processing` returns to `pending`, unless its `attempts` has reached `AI_JOB_MAX_ATTEMPTS`; in that case it becomes `failed`, and the system sends the safe fallback and hands off with `system_error`, so the customer is never left silent. Queued **WhatsApp** messages still `queued` after a restart are marked `failed` (`delivery_error` = interrupted) and are not re-sent automatically; staff can reply from the dashboard. Website messages are never `queued`, so this recovery does not touch them.
 7. Run the LLM call off the event loop (the worker uses a thread or async kickoff).
 8. SQLite: foreign keys on, WAL mode, `busy_timeout` set, short transactions.
 
@@ -238,7 +238,7 @@ Complaints/anger and order-related requests are **not** hard-coded: the agent pr
 | `compare_products` | 2–4 product ids | Aligned comparison of available fields only |
 | `request_human_handoff` | reason (enum) | Records a handoff request in the run result (it does not change state; the backend executes it); priority is assigned per Section 4.3 |
 
-Every tool result includes its source (`table`, `id`, `updated_at`) and is logged. Prices in tool results are structured values (`product_id`, optional `variant_id`, number, currency code), never preformatted text. Tools are plain functions testable without CrewAI.
+Every tool result includes its source (`table`, `id`, `updated_at`) and is logged. Prices in tool results are structured values (`product_id`, optional `variant_id`, number, currency code), never preformatted text. Tools are plain functions testable without an agent framework.
 
 ### 5.5 Policies and FAQs in Context
 
@@ -276,7 +276,29 @@ Runs on every AI reply before sending.
 
 ### 5.9 Failure Handling
 
-On LLM timeout or error: retry once, then send a safe fallback message and hand off with `system_error`. If the daily LLM call cap (`LLM_MAX_CALLS_PER_DAY`) is reached, send the fallback and hand off.
+The agent is a bounded tool-calling loop. Every failure path ends in a safe, localized fallback message plus a `system_error` handoff; nothing is silently dropped.
+
+- **Transient failures** (timeout, connection error, HTTP 429, HTTP 5xx, empty model reply): retry **once**. Honor `Retry-After` within a small bound so one slow call cannot stall the worker.
+- **Non-transient failures** (other 4xx, exceeded `LLM_MAX_TOOL_ROUNDS`, invalid configuration): no retry; go straight to fallback.
+- **Tool-call faults** (invalid JSON arguments, arguments that are not an object, unknown tool name, missing/ill-typed arguments): the error is returned to the model as a tool result so it can correct itself; the round still counts toward `LLM_MAX_TOOL_ROUNDS`.
+- **Round limit:** after `LLM_MAX_TOOL_ROUNDS` LLM turns without a final answer, stop and fall back.
+- **Empty reply:** treated as transient and retried once.
+- **Daily cap:** when `LLM_MAX_CALLS_PER_DAY` is reached, send the fallback and hand off without calling the model.
+- The result carries `error_kind` (e.g. `timeout`, `rate_limit`, `server_error`, `max_tool_rounds`, `empty_reply`, `daily_cap`), which the backend stores in `ai_runs.error` for diagnostics.
+
+### 5.10 Agent Runtime
+
+The agent runtime is a small **direct tool-calling loop** over OpenRouter's OpenAI-compatible chat-completions API (via `httpx`). There is no agent framework, no orchestration library, and no RAG stack: the tools are plain functions and the loop only needs the standard tool-call message format.
+
+Requirements:
+
+- **Configuration only:** base URL, API key, model, timeout, daily call cap, tool-round limit, and history limit come from the environment (Section 12.5). The model stays swappable without code changes.
+- **Stable contract:** `generate_reply(request) -> result` (Section 12.3) does not change; everything below it is replaceable and injectable for tests.
+- **Bounded loop:** at most `LLM_MAX_TOOL_ROUNDS` LLM turns per reply, each turn counted against the daily cap.
+- **Tool execution:** every tool call is executed through the shared tool layer, and its error (unknown tool, bad arguments) is reported back to the model rather than raised.
+- **Observability:** every tool call is logged with its name, arguments, source, and duration, never with secrets or tokens.
+- **Failures:** Section 5.9 applies to every turn.
+- **Development playground:** `POST /api/dev/reply` mirrors the pipeline for manual testing, is mounted only when `APP_ENV=development`, persists nothing, and is disabled in any deployment.
 
 ---
 
@@ -293,6 +315,8 @@ Proposed for the MVP; confirm against the real data files in Phase 1. No multi-t
 **`conversations`**: `id`, `customer_id` (FK), `channel` (`website` | `whatsapp`), `external_conversation_id` (null), `public_token` (null, unique; random token for website chat sessions), `status`, `priority`, `assigned_user_id` (FK, null), `started_at`, `updated_at`, `last_customer_message_at`, `resolved_at` (null). `last_customer_message_at` is updated **only** when a customer message arrives, never by AI, staff, or system messages.
 
 **`messages`**: `id`, `conversation_id` (FK), `external_message_id` (null), `sender_type` (`customer` | `ai` | `human` | `system`), `message_type` (`text` | `unsupported`), `content`, `message_status` (`received` | `queued` | `sent` | `failed`), `delivery_error` (null), `created_at`
+
+> Website AI and human replies are stored as `sent` as soon as they are saved (the widget polls the database; there is no external delivery). Only WhatsApp outbound messages use `queued` → `sent`/`failed`.
 
 **`products`**: `id`, `external_product_key` (null), `name`, `brand`, `category`, `description`, `ingredients`, `specifications`, `available_sizes`, `price` (null), `currency`, `flavor`, `suitable_for`, `warnings`, **`product_url`** (null), `is_active`, `source_updated_at` (null), `created_at`. (Fields other than `name`, `currency`, `is_active`, `created_at` are nullable.)
 
@@ -355,7 +379,7 @@ Business hours are not stored in the DB; they come from `BUSINESS_HOURS_TEXT` in
 - **Customer-visible data only:** chat responses contain only `customer`, `ai`, and `human` messages: no internal system messages, staff names, handoff reasons, or `ai_runs` data.
 - **Separate auth schemes:** chat endpoints accept the token only and ignore cookies; staff endpoints accept the session cookie only and reject tokens. The widget can never call staff APIs.
 - **Embedding:** the `widget` route is served with `Content-Security-Policy: frame-ancestors <WIDGET_ALLOWED_ORIGINS>` (for the demo this includes the `demo-store` origin). Every other frontend route, including the dashboard, is served with `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Configured through Next.js headers.
-- Send/receive messages, keep context, show sending/waiting states, show transfer to a human and human replies.
+- Send/receive messages, keep context, show sending/waiting states, show transfer to a human and human replies. AI and human replies are saved as `sent` immediately; the widget reads them by polling, and no external delivery status applies.
 - Handle connection loss with retry; poll every 2–3 s with backoff.
 - Limits: max message length, max messages per session per hour, and a per-IP limit on **session creation** (values decided in Phase 5), with the daily LLM cap as the global backstop.
 
@@ -466,7 +490,7 @@ Deferred: conversion attribution, detailed staff performance, popular questions/
 - WhatsApp signature verification on every webhook.
 - Prompt-injection defenses (Section 5.6) and output guard (Section 5.8).
 - Never log tokens or secrets; mask phone numbers in logs.
-- Customer messages are sent to the LLM provider through OpenRouter: configure the provider data-retention/collection policy to the strictest available option and state this in the README.
+- Customer messages are sent to the LLM provider through OpenRouter: configure the provider data-retention/collection policy to the strictest available option and state this in the README. Free models may log prompts; keep real customer data out of tests and the playground.
 - Store the minimum customer data needed.
 - Validate uploaded files (type, size, content).
 - Timeouts and error handling for LLM and Meta calls.
@@ -508,8 +532,10 @@ ai-sales-support-agent/
 │
 ├── ai/                        # imports database/ only
 │   ├── service.py             # generate_reply() (the stable interface)
-│   ├── (agent, pre-router, output guard, tools, prompts, context assembly)
-│   ├── evals/                 # evaluation set (real LLM, run manually)
+│   ├── agent.py               # direct tool-calling loop over OpenRouter (httpx)
+│   ├── config.py              # AI settings loaded from the root .env
+│   ├── (pre-router, output guard, tools, prompts, context assembly)
+│   ├── evals/                 # evaluation set (real LLM, run manually; results cached locally)
 │   └── tests/                 # no real LLM calls
 │
 ├── backend/                   # FastAPI app; imports ai/ and database/
@@ -526,7 +552,7 @@ ai-sales-support-agent/
 └── frontend/                  # Next.js (its own Node project)
     ├── .env.example
     └── src/
-        ├── app/               # login, inbox, products, analytics, widget, demo-store
+        ├── app/               # login, inbox, products, analytics, widget, demo-store, playground (dev only)
         ├── components/
         └── lib/               # API client, shared types
 ```
@@ -566,7 +592,7 @@ Run all Python commands from the repo root.
 | API | `uvicorn backend.main:app --reload` (single process; never use `--workers`) |
 | Scripts | `python -m backend.scripts.<name>` |
 | Tests | `pytest` |
-| Evals (manual) | `python -m ai.evals.run` |
+| Evals (manual) | `python -m ai.evals.run` (add `--live --limit N` for a free-tier batch; results are cached under `ai/evals/results/`) |
 | Frontend | `cd frontend`, `npm install`, `npm run dev` |
 
 Exact module paths are confirmed in Phase 0.
@@ -582,6 +608,7 @@ Two files: the root `.env` (backend, ai, database) and `frontend/.env.local`. On
 DATABASE_URL=sqlite:///database/storage/app.db
 FRONTEND_ORIGIN=http://localhost:3000
 SESSION_SECRET=
+APP_ENV=production
 
 # Phase 1
 SEED_OWNER_EMAIL=
@@ -600,6 +627,7 @@ OPENROUTER_BASE_URL=
 OPENROUTER_MODEL=
 LLM_TIMEOUT_SECONDS=
 LLM_MAX_CALLS_PER_DAY=
+LLM_MAX_TOOL_ROUNDS=
 HISTORY_MESSAGE_LIMIT=
 
 # Phase 5 (website chat; values decided when the phase starts)
@@ -624,6 +652,8 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 ```
 
 Values marked with a phase are decided when that phase starts. Do not invent them (Section 16).
+
+`APP_ENV` defaults to `production`. Setting it to `development` mounts the dev-only playground API (`POST /api/dev/reply`) and the `/playground` page. The playground must be removed or disabled before any deployment.
 
 ### 12.6 Data and Git Safety
 
@@ -668,12 +698,13 @@ Values marked with a phase are decided when that phase starts. Do not invent the
 
 ### Phase 3: AI Service and Evaluation Set
 
-- OpenRouter and CrewAI setup; single agent and prompt.
+- OpenRouter setup; direct tool-calling loop over `httpx` (no agent framework); single agent and prompt.
 - Tools (Section 5.4); knowledge-in-context assembly; history handling.
-- Pre-router and output guard (with the normalization tests from Section 5.8); failure handling and daily cap.
+- Pre-router and output guard (with the normalization tests from Section 5.8); failure handling and daily cap; bounded tool rounds (Section 5.9–5.10).
 - `ai_runs` logging.
 - **Build the evaluation set now** (Section 14.4), including Egyptian, Gulf, Arabizi, and English cases, with complaint, order-intent, and price-swap cases to decide whether those rules need promoting to the pre-router and whether prices must be rendered from structured data.
-- Select the model using the evaluation set.
+- Select a free/swappable model using the evaluation set.
+- Development-only playground (`POST /api/dev/reply`, `APP_ENV=development`) and a `--limit`/cache/backoff eval runner for free-tier limits.
 
 **Acceptance (initial targets, calibrate after first run):** zero fabricated prices/specs on the evaluation set; handoff accuracy ≥ 90%; correct clarification and safe referral behavior; the AI discards its reply when state changed mid-run.
 
@@ -755,6 +786,10 @@ FastAPI + SQLite; agent + tools (use recorded LLM fixtures to avoid cost and fla
 | Invalid webhook signature | Rejected (403) |
 | Daily LLM cap reached | Fallback + handoff |
 | App restarted while a job was `processing` | Job recovered; exactly one reply; no duplicate |
+| App restarted with queued WhatsApp messages | They are marked `failed` (`interrupted`); website messages are untouched |
+| API started without the Phase 2/3 variables | One warning names the missing variables; the API serves and no worker starts |
+| `APP_ENV` is not `development` | `POST /api/dev/reply` returns 404 |
+| Website AI or human reply saved | Stored as `sent` immediately; no queued state |
 | Price written as `1,500 جنيه` while the tool returned `1500 EGP` | Accepted |
 | Staff reply on WhatsApp after 24 hours | Rejected (409 `whatsapp_window_closed`) |
 | Chat request using another session's token or a guessed id | Rejected; no data from other sessions |
@@ -787,7 +822,7 @@ Build a reference question set covering Egyptian Arabic, Gulf Arabic, Arabizi, a
 | Real store identity leaking | Anonymization step and manual review |
 | Customer data sent to LLM provider | Strict provider data policy; documented in README |
 | MVP scope creep | Demo-first, Section 0 rules |
-| CrewAI complexity or latency | Single agent, tools independent, stable `generate_reply()` interface |
+| Agent-framework complexity or latency (avoided) | Small direct tool-calling loop, tools independent, stable `generate_reply()` interface |
 
 ---
 
@@ -799,7 +834,7 @@ Build a reference question set covering Egyptian Arabic, Gulf Arabic, Arabizi, a
 4. Final column mapping from Excel/JSON, and whether variants exist (Phase 1).
 5. Branding and the demo app name (before Phase 5).
 6. `product_url` points to the real store's domain: keep as-is for the demo, or rewrite/mask it so the store is not identifiable (decide before Phase 8).
-7. Values for `AUTO_RESOLVE_HOURS`, `REOPEN_WINDOW_HOURS`, `HISTORY_MESSAGE_LIMIT`, `LLM_MAX_CALLS_PER_DAY`, `KNOWLEDGE_CONTEXT_MAX_CHARS`, `AI_JOB_MAX_ATTEMPTS`, `CHAT_MAX_MESSAGE_CHARS`, `CHAT_MAX_MESSAGES_PER_HOUR`, `CHAT_SESSIONS_PER_IP_PER_HOUR`, `WIDGET_ALLOWED_ORIGINS`, and `BUSINESS_HOURS_TEXT`.
+7. Values for `AUTO_RESOLVE_HOURS`, `REOPEN_WINDOW_HOURS`, `HISTORY_MESSAGE_LIMIT`, `LLM_MAX_CALLS_PER_DAY`, `LLM_MAX_TOOL_ROUNDS`, `KNOWLEDGE_CONTEXT_MAX_CHARS`, `AI_JOB_MAX_ATTEMPTS`, `CHAT_MAX_MESSAGE_CHARS`, `CHAT_MAX_MESSAGES_PER_HOUR`, `CHAT_SESSIONS_PER_IP_PER_HOUR`, `WIDGET_ALLOWED_ORIGINS`, and `BUSINESS_HOURS_TEXT`.
 
 Do not invent these values or use default secrets.
 
@@ -812,11 +847,12 @@ Do not invent these values or use default secrets.
 - Website Live Chat works end to end.
 - Real WhatsApp Cloud API receives and sends via a tunnel, with signature verification.
 - Both channels use the same conversation and AI services.
-- A single CrewAI agent uses tools; pre-router and output guard are active.
+- A single agent (direct tool-calling loop) uses tools; pre-router and output guard are active.
 - No fabricated prices or specs on the evaluation set (zero failures).
 - Handoff works from customer requests and system rules; staff can reply, return to AI, and resolve.
 - The AI never replies during `NEEDS_ATTENTION` or `HUMAN_HANDLING`.
 - AI jobs survive restarts without lost or duplicated replies.
+- The development playground is disabled (`APP_ENV` not `development`) or removed before deployment.
 - Conversations auto-resolve after inactivity; analytics follow Section 10.
 - Core tests pass; README covers setup, run, test, and LLM data flow.
 - No secrets exposed in Git, frontend, or logs.

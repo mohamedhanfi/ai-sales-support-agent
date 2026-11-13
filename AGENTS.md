@@ -7,6 +7,7 @@ Rules for anyone (human or coding agent) working in this repository. The source 
 - `Docs/AI_Sales_Customer_Operations_Agent_SID.md` — implementation document (SID)
 - `Docs/dashboard-prototype.html` — visual reference for the Arabic RTL dashboard
 - `README.md` — setup and run commands
+- `frontend/src/app/playground/page.tsx` — development-only AI playground (never part of a deployment)
 
 ## Execution rules (SID Section 0, condensed)
 
@@ -51,5 +52,5 @@ Run all Python commands from the repository root.
 | API | `uvicorn backend.main:app --reload` |
 | Scripts | `python -m backend.scripts.<name>` |
 | Tests | `pytest` |
-| Evals (manual) | `python -m ai.evals.run` |
+| Evals (manual) | `python -m ai.evals.run` (add `--live --limit N` to stay inside free-tier limits) |
 | Frontend | `cd frontend`, `npm install`, `npm run dev` |
