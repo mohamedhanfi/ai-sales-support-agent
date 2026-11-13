@@ -1,3 +1,6 @@
+# AI evaluation result cache and reports (never committed)
+ai/evals/results/
+
 # Environment files (only .env.example files are committed)
 .env
 .env.*

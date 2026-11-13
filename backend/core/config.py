@@ -26,9 +26,19 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///database/storage/app.db"
     frontend_origin: str = "http://localhost:3000"
 
+    # Development-only tools (the playground API) are mounted only when this is
+    # exactly "development". Production is the safe default.
+    app_env: str = "production"
+
     # Phase 1. No default on purpose: the knowledge importer must fail loudly
     # when the value is missing (SID 5.5 / Open Item 7).
     knowledge_context_max_chars: int | None = None
+
+    # Phase 2. Decided when the phase starts; no invented defaults.
+    auto_resolve_hours: int | None = None
+    reopen_window_hours: int | None = None
+    business_hours_text: str | None = None
+    ai_job_max_attempts: int | None = None
 
     # Phase 1 seed script only. Never commit real values.
     seed_owner_email: str | None = None

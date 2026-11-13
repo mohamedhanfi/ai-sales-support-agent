@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from database.models.base import utcnow
+from backend.conversations.delivery import stored_message_status
 from backend.schemas.conversations import (
     AssignRequest,
     ConversationCreate,
@@ -29,6 +29,7 @@ from database.models import (
     Customer,
     Message,
 )
+from database.models.base import utcnow
 from database.session import session_scope
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -172,7 +173,11 @@ def create_message(
         sender_type=payload.sender_type,
         message_type=payload.message_type,
         content=payload.content,
-        message_status=payload.message_status,
+        message_status=stored_message_status(
+            conversation.channel,
+            payload.sender_type,
+            requested=payload.message_status,
+        ),
         delivery_error=payload.delivery_error,
     )
     session.add(message)
