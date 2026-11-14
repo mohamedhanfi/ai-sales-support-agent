@@ -7,13 +7,20 @@ ai/evals/results/
 !.env.example
 frontend/.env.local
 
-# Real-store raw files and local databases
+# Data layout (SID 12.1)
+# Data/source/ and Data/clean/ are committed: the repository is private and
+# the real catalog is the project's dataset. Only local working folders stay out.
+Data/archive/
+Data/work/
 Data/private/
+
+# Local databases and backups
 database/storage/*
 !database/storage/.gitkeep
 *.sqlite
 *.sqlite3
 *.db
+*.db.bak
 
 # Python
 .venv/
