@@ -112,6 +112,7 @@ _NEGATIONS = (
 
 _NUMBER_RE = re.compile(r"\d[\d.,\u066b\u066c]*(?:\s\d{3})*(?:[.,]\d+)?")
 _ARABIC_DIGITS_RE = re.compile(r"[\u0660-\u0669\u06f0-\u06f9]")
+_ARABIC_LETTER_RE = re.compile(r"[\u0621-\u064a]")
 
 
 def _normalize_amount(raw: str) -> Decimal | None:
@@ -153,10 +154,20 @@ def _normalize_amount(raw: str) -> Decimal | None:
 
 
 def _alias_pattern(alias: str) -> str:
+    """Match an alias as a whole token.
+
+    ASCII aliases must not touch other Latin letters because ``le`` would
+    otherwise match inside ``supplements``. Arabic aliases must not touch other
+    Arabic letters because ``ج م`` would otherwise match across the word break
+    in a brand such as ``سترونج ماسل``.
+    """
+
     escaped = re.escape(alias)
     if alias.isascii():
         return rf"(?<![a-z]){escaped}(?![a-z])"
-    return escaped
+    prefix = r"(?<![\u0621-\u064a])" if _ARABIC_LETTER_RE.match(alias[0]) else ""
+    suffix = r"(?![\u0621-\u064a])" if _ARABIC_LETTER_RE.match(alias[-1]) else ""
+    return f"{prefix}{escaped}{suffix}"
 
 
 def _positions(text: str, aliases: dict[str, str]) -> list[tuple[int, int, str]]:
@@ -189,18 +200,18 @@ def extract_prices(text: str) -> list[PriceValue]:
     if not numbers:
         return []
 
-    aliases = _positions(text, CURRENCY_ALIASES)
+    alias_positions = _positions(text, CURRENCY_ALIASES)
     keyword_positions: list[tuple[int, int]] = []
     lowered = text.lower()
     for keyword in PRICE_KEYWORDS:
-        for match in re.finditer(re.escape(keyword), lowered):
+        for match in re.finditer(_alias_pattern(keyword), lowered):
             keyword_positions.append((match.start(), match.end()))
 
     candidates: dict[tuple[Decimal, str | None], PriceValue] = {}
 
     for start, end, amount in numbers:
         currency: str | None = None
-        for alias_start, alias_end, code in aliases:
+        for alias_start, alias_end, code in alias_positions:
             gap = alias_start - end if alias_start >= end else start - alias_end
             if 0 <= gap <= 6:
                 currency = code

@@ -145,6 +145,8 @@ def _product_details(product: Product) -> dict[str, Any]:
                 "price": _json_value(variant.price),
                 "currency": variant.currency,
                 "sku": variant.sku,
+                "flavor": variant.flavor,
+                "product_url": variant.product_url,
             }
             for variant in product.variants
         ],
@@ -186,6 +188,18 @@ def search_products(
                 "price_max": _json_value(match.price_max),
                 "currency": match.currency,
                 "product_url": match.product_url,
+                "variants": [
+                    {
+                        "variant_id": variant.variant_id,
+                        "option_name": variant.option_name,
+                        "option_value": variant.option_value,
+                        "price": _json_value(variant.price),
+                        "currency": variant.currency,
+                        "flavor": variant.flavor,
+                        "product_url": variant.product_url,
+                    }
+                    for variant in match.variants
+                ],
             }
         )
         if match.price is not None:
@@ -212,6 +226,18 @@ def search_products(
                         product_id=match.product_id,
                     )
                 )
+
+        for variant in match.variants:
+            if variant.price is None:
+                continue
+            prices.append(
+                PriceValue(
+                    amount=variant.price,
+                    currency=variant.currency,
+                    product_id=match.product_id,
+                    variant_id=variant.variant_id,
+                )
+            )
 
     return ToolResult(
         name="search_products",
@@ -353,7 +379,9 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "description": (
                 "Search the store catalog by keywords. Use Arabic or English "
                 "keywords; the search expands known synonyms. Returns only "
-                "products that exist in the catalog."
+                "products that exist in the catalog. Each product includes its "
+                "variants; when the customer names a size or flavor, use that "
+                "variant's price and product_url."
             ),
             "parameters": {
                 "type": "object",

@@ -24,6 +24,17 @@ _CENTS = Decimal("0.01")
 
 
 @dataclass(frozen=True)
+class VariantSearchResult:
+    variant_id: int
+    option_name: str | None
+    option_value: str | None
+    price: Decimal | None
+    currency: str
+    flavor: str | None
+    product_url: str | None
+
+
+@dataclass(frozen=True)
 class ProductSearchResult:
     product_id: int
     name: str
@@ -34,6 +45,7 @@ class ProductSearchResult:
     currency: str
     product_url: str | None
     score: int
+    variants: tuple[VariantSearchResult, ...] = ()
 
 
 def escape_like(value: str) -> str:
@@ -165,26 +177,74 @@ def search_products(
         )
 
     rows = session.execute(statement, params).mappings().all()
-    return [
-        ProductSearchResult(
-            product_id=row["id"],
-            name=row["name"],
-            brand=row["brand"],
-            price=_to_decimal(row["price"]),
-            price_min=_to_decimal(row["price_min"]),
-            price_max=_to_decimal(row["price_max"]),
-            currency=row["currency"],
-            product_url=row["product_url"],
-            score=int(row["score"]),
+    variant_map = _variants_for(session, [int(row["id"]) for row in rows])
+    results: list[ProductSearchResult] = []
+    for row in rows:
+        variants = variant_map.get(int(row["id"]), ())
+        product_url = row["product_url"] or next(
+            (
+                variant.product_url
+                for variant in variants
+                if variant.product_url is not None
+            ),
+            None,
         )
-        for row in rows
-    ]
+        results.append(
+            ProductSearchResult(
+                product_id=row["id"],
+                name=row["name"],
+                brand=row["brand"],
+                price=_to_decimal(row["price"]),
+                price_min=_to_decimal(row["price_min"]),
+                price_max=_to_decimal(row["price_max"]),
+                currency=row["currency"],
+                product_url=product_url,
+                score=int(row["score"]),
+                variants=variants,
+            )
+        )
+    return results
+
+
+def _variants_for(
+    session: Session,
+    product_ids: list[int],
+) -> dict[int, tuple[VariantSearchResult, ...]]:
+    """Load variant rows for the matched products in one query."""
+
+    if not product_ids:
+        return {}
+    statement = text(
+        """
+        SELECT id, product_id, option_name, option_value, price, currency,
+               flavor, product_url
+        FROM product_variants
+        WHERE product_id IN :product_ids
+        ORDER BY id
+        """
+    ).bindparams(bindparam("product_ids", expanding=True))
+    rows = session.execute(statement, {"product_ids": product_ids}).mappings()
+    grouped: dict[int, list[VariantSearchResult]] = {}
+    for row in rows:
+        grouped.setdefault(int(row["product_id"]), []).append(
+            VariantSearchResult(
+                variant_id=int(row["id"]),
+                option_name=row["option_name"],
+                option_value=row["option_value"],
+                price=_to_decimal(row["price"]),
+                currency=row["currency"],
+                flavor=row["flavor"],
+                product_url=row["product_url"],
+            )
+        )
+    return {key: tuple(value) for key, value in grouped.items()}
 
 
 __all__ = [
     "DEFAULT_LIMIT",
     "MAX_LIMIT",
     "ProductSearchResult",
+    "VariantSearchResult",
     "escape_like",
     "like_pattern",
     "search_products",

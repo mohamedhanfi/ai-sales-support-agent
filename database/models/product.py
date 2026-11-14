@@ -116,6 +116,10 @@ class ProductVariant(Base):
     price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     currency: Mapped[str] = mapped_column(String(8))
     sku: Mapped[str | None] = mapped_column(String(120))
+    # Each source row has its own store page and flavor, so keep both on the
+    # variant instead of forcing the model to reuse the product-level URL.
+    flavor: Mapped[str | None] = mapped_column(Text)
+    product_url: Mapped[str | None] = mapped_column(String(2048))
 
     product: Mapped[Product] = relationship(back_populates="variants")
 

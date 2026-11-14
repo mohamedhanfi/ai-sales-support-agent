@@ -1,4 +1,8 @@
-"""Anonymize policies and FAQs before they are written to ``Data/demo`` (SID 6.3).
+"""Optional anonymizer for policies and FAQs (SID 6.3).
+
+Anonymization is no longer part of the normal import: the repository is private
+and the real catalog is the dataset. This module remains as an optional utility
+whose output goes to the gitignored ``Data/work/anonymized`` folder.
 
 The real store identifiers live only in ``Data/private/anonymization_rules.json``
 (which is gitignored). This module never embeds a store name, domain, phone
@@ -242,7 +246,7 @@ def anonymize_policies(
     source: dict[str, Any],
     rules: AnonymizationRules,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Build the anonymized policy and FAQ records for ``Data/demo``."""
+    """Build the anonymized policy and FAQ records for ``Data/work/anonymized``."""
 
     mapping = (("shipping_policy", "shipping"), ("return_policy", "return"))
     policies: list[dict[str, Any]] = []

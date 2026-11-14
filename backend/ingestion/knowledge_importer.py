@@ -1,13 +1,16 @@
-"""Import anonymized policies and FAQs into the database (SID 5.5 / 6.3).
+"""Import policies and FAQs into the database (SID 5.5 / 6.3).
 
-The importer reads the structured files in ``Data/demo`` and upserts them. It
-refuses to run when ``KNOWLEDGE_CONTEXT_MAX_CHARS`` is missing and refuses to
-write when the active knowledge block is larger than that cap.
+The importer reads the committed structured files in ``Data/source`` and
+upserts them. It refuses to run when ``KNOWLEDGE_CONTEXT_MAX_CHARS`` is missing
+and refuses to write when the active knowledge block is larger than that cap.
+Anonymization is no longer part of this pipeline; the private-repository policy
+allows the real store name in the catalog and knowledge files.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,14 +18,15 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.ingestion.anonymizer import context_size
+from backend.ingestion.values import is_placeholder
 from database.models import Faq, StorePolicy
 
 POLICY_TYPES = frozenset({"shipping", "return", "exchange", "general"})
+_BLANK_LINES_RE = re.compile(r"\n{3,}")
 
 
 class KnowledgeImportError(RuntimeError):
-    """Raised when the demo knowledge files are invalid or too large."""
+    """Raised when the source knowledge files are invalid or too large."""
 
 
 @dataclass(frozen=True)
@@ -98,7 +102,27 @@ def load_faqs(path: Path | str) -> list[dict[str, Any]]:
 
 def _text(record: dict[str, Any], field_name: str) -> str:
     value = record.get(field_name)
-    return str(value).strip() if value is not None else ""
+    if value is None:
+        return ""
+    text = str(value).replace("\r\n", "\n").replace("\r", "\n")
+    text = "\n".join(line.rstrip() for line in text.split("\n"))
+    text = _BLANK_LINES_RE.sub("\n\n", text).strip()
+    return "" if is_placeholder(text) else text
+
+
+def context_size(
+    policies: list[dict[str, Any]],
+    faqs: list[dict[str, Any]],
+) -> int:
+    """Size of the knowledge block: policy titles/content plus FAQ Q/A."""
+
+    return sum(
+        len(str(policy.get("title") or "")) + len(str(policy.get("content") or ""))
+        for policy in policies
+    ) + sum(
+        len(str(faq.get("question") or "")) + len(str(faq.get("answer") or ""))
+        for faq in faqs
+    )
 
 
 def validate_knowledge(

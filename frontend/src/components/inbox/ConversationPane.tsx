@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { MessageText } from "@/components/MessageText";
 import { PriorityBadge, StatusBadge } from "@/components/badges";
 import { ArrowRightIcon, SendIcon } from "@/components/icons";
 import {
@@ -43,7 +44,11 @@ function MessageRow({ message }: { message: Message }) {
               : "bg-soft"
         }`}
       >
-        <p className="whitespace-pre-wrap">{message.text}</p>
+        {message.sender === "ai" ? (
+          <MessageText text={message.text} />
+        ) : (
+          <p className="whitespace-pre-wrap">{message.text}</p>
+        )}
         <p className="mt-1 text-[11px] text-muted">
           {message.at}
           {senderLabel ? ` • ${senderLabel}` : ""}

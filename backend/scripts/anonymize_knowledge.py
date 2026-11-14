@@ -1,4 +1,8 @@
-"""Anonymize the private policy source into ``Data/demo`` (SID 6.3).
+"""Optional legacy anonymizer for policy sources (SID 6.3).
+
+The private-repository policy means anonymization is no longer required for the
+normal import. This script remains as an optional utility and writes its output
+to the gitignored ``Data/work/anonymized`` folder.
 
 Usage (from the repository root)::
 
@@ -28,14 +32,14 @@ from backend.ingestion.anonymizer import (
     save_rules,
 )
 
-DEFAULT_POLICIES_OUT = Path("Data/demo/policies/policies.json")
-DEFAULT_FAQS_OUT = Path("Data/demo/faqs/faqs.json")
+DEFAULT_POLICIES_OUT = Path("Data/work/anonymized/policies.json")
+DEFAULT_FAQS_OUT = Path("Data/work/anonymized/faqs.json")
 DEFAULT_REVIEW_OUT = Path("Data/private/anonymization_review.md")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Anonymize policies/FAQs into Data/demo."
+        description="Optionally anonymize policies/FAQs into Data/work/anonymized."
     )
     parser.add_argument("--source", required=True, help="private policy JSON file")
     parser.add_argument(

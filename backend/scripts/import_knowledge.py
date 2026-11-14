@@ -1,12 +1,13 @@
-"""Import anonymized policies and FAQs and enforce the context cap (SID 5.5).
+"""Import policies and FAQs and enforce the context cap (SID 5.5).
 
 Usage (from the repository root)::
 
     python -m backend.scripts.import_knowledge [--dry-run]
 
-``KNOWLEDGE_CONTEXT_MAX_CHARS`` must be set in the environment or ``.env``;
-the script fails loudly when it is missing or when the knowledge block is too
-large.
+The default source is the committed ``Data/source/policies.json`` and
+``Data/source/faqs.json``. ``KNOWLEDGE_CONTEXT_MAX_CHARS`` must be set in the
+environment or ``.env``; the script fails loudly when it is missing or when the
+knowledge block is too large.
 """
 
 from __future__ import annotations
@@ -23,14 +24,14 @@ from backend.ingestion.knowledge_importer import (
 )
 from database.session import session_scope
 
-DEFAULT_POLICIES = Path("Data/demo/policies/policies.json")
-DEFAULT_FAQS = Path("Data/demo/faqs/faqs.json")
-DEFAULT_REPORT_DIR = Path("Data/private/reports")
+DEFAULT_POLICIES = Path("Data/source/policies.json")
+DEFAULT_FAQS = Path("Data/source/faqs.json")
+DEFAULT_REPORT_DIR = Path("Data/work/reports")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Import anonymized policies/FAQs into the database."
+        description="Import policies/FAQs into the database."
     )
     parser.add_argument("--policies", default=str(DEFAULT_POLICIES))
     parser.add_argument("--faqs", default=str(DEFAULT_FAQS))

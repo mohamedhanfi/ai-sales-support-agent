@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { MessageText } from "@/components/MessageText";
 import { SendIcon } from "@/components/icons";
 import { devReply, type DevReply, type DevSender } from "@/lib/api";
 
@@ -285,7 +286,7 @@ export function Playground() {
             <div key={entry.id} className="flex justify-end">
               <div className="max-w-[90%] rounded-xl bg-ai-bg px-3 py-2 text-sm leading-relaxed">
                 {entry.text ? (
-                  <p className="whitespace-pre-wrap">{entry.text}</p>
+                  <MessageText text={entry.text} />
                 ) : (
                   <p className="text-muted">
                     لا يوجد رد نصي — القرار تحويل لموظف.

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { MessageText } from "@/components/MessageText";
 import { SendIcon } from "@/components/icons";
 import { demoStore } from "@/lib/demo-data";
 
@@ -136,7 +137,11 @@ export function WidgetChat() {
                     : "bg-ai-bg"
                 }`}
               >
-                <p className="whitespace-pre-wrap">{message.text}</p>
+                {message.from === "ai" ? (
+                  <MessageText text={message.text} />
+                ) : (
+                  <p className="whitespace-pre-wrap">{message.text}</p>
+                )}
                 <p className="mt-1 text-[10px] text-muted">{message.at}</p>
               </div>
             </div>
