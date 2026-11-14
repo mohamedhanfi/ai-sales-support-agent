@@ -25,6 +25,21 @@ def test_currency_aliases_match() -> None:
     assert check_reply("Price: 1500 EGP", [price("1500", "EGP")]).ok
     assert check_reply("Price: 1500 LE", [price("1500", "EGP")]).ok
     assert check_reply("السعر 1500 ج.م", [price("1500", "EGP")]).ok
+    assert check_reply("السعر 1500 ج م", [price("1500", "EGP")]).ok
+
+
+def test_arabic_alias_does_not_match_across_words() -> None:
+    # "ج م" spans the word break in "سترونج ماسل"; the weight is not a price.
+    text = "- واي بروتين — سترونج ماسل — 775 جرام | 25 جرعة — 2590 جنيه"
+    assert check_reply(text, [price("2590")]).ok
+
+
+def test_latin_alias_does_not_match_inside_words() -> None:
+    assert check_reply("product supplements 2000", []).ok
+
+
+def test_keyword_inside_a_word_is_not_a_price() -> None:
+    assert check_reply("بروتين كامل 2000", []).ok
 
 
 def test_decimal_and_thousands_combined() -> None:

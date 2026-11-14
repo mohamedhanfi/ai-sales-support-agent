@@ -1,13 +1,18 @@
 import json
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
 import openpyxl
+import pytest
 from sqlalchemy.orm import Session
 
 from backend.ingestion.product_importer import (
+    SOURCE_SHEET,
+    SourceGuardError,
     import_products,
     load_records,
+    load_xlsx_records,
     report_as_text,
     write_report,
 )
@@ -335,3 +340,206 @@ def test_distinct_warnings_are_imported_per_product(
         product.name: product.warnings for product in session.query(Product).all()
     }
     assert warnings == {"Whey Protein": "Keep dry", "Other": "Keep cold"}
+
+
+SOURCE_COLUMNS = (
+    "Product ID",
+    "Product Name",
+    "Brand",
+    "Category",
+    "Description",
+    "Ingredients",
+    "Specifications",
+    "Available Sizes",
+    "Price",
+    "Flavor",
+    "Suitable For",
+    "Warnings",
+    "Product URL",
+)
+
+
+def _source_row(**overrides):
+    row = {
+        "Product ID": "PROD-001",
+        "Product Name": "Creatine",
+        "Brand": "TestLab",
+        "Category": "Creatine (منتجات الكرياتين)",
+        "Description": "Creatine monohydrate",
+        "Ingredients": "Creatine",
+        "Specifications": "300 g",
+        "Available Sizes": "300 g",
+        "Price": 500,
+        "Flavor": "Unflavored",
+        "Suitable For": "Adults",
+        "Warnings": None,
+        "Product URL": "https://example.com/products/creatine",
+    }
+    row.update(overrides)
+    return row
+
+
+def _source_workbook(
+    tmp_path: Path,
+    rows,
+    *,
+    sheet: str = SOURCE_SHEET,
+    include_summary: bool = True,
+) -> Path:
+    workbook = openpyxl.Workbook()
+    worksheet = workbook.active
+    worksheet.title = sheet
+    worksheet.append(list(SOURCE_COLUMNS))
+    for row in rows:
+        worksheet.append([row.get(column) for column in SOURCE_COLUMNS])
+
+    if include_summary:
+        summary = workbook.create_sheet("ملخص")
+        summary.append(["الملخص", "القيمة"])
+        summary.append(["إجمالي المنتجات في المتجر", len(rows)])
+        summary.append(["المنتجات الأساسية في الملف", len(rows)])
+        summary.append(["مستبعد: عينات/عروض/بوكسات", 0])
+        summary.append(["توزيع الأقسام", None])
+        for category, count in Counter(row["Category"] for row in rows).items():
+            summary.append([category, count])
+        summary.append(["ملاحظات", None])
+
+        brands = workbook.create_sheet("Brands")
+        brands.append(["Brand", "Count"])
+        for brand, count in Counter(row["Brand"] for row in rows).items():
+            brands.append([brand, count])
+
+    path = tmp_path / "source.xlsx"
+    workbook.save(path)
+    return path
+
+
+def test_xlsx_groups_rows_into_one_product_with_variants(
+    session: Session, tmp_path: Path
+) -> None:
+    rows = [
+        _source_row(
+            **{
+                "Product ID": "PROD-001",
+                "Product Name": "Whey",
+                "Available Sizes": "1 kg",
+                "Price": 900,
+                "Flavor": "Vanilla",
+                "Product URL": "https://example.com/products/whey-1kg",
+            }
+        ),
+        _source_row(
+            **{
+                "Product ID": "PROD-002",
+                "Product Name": "Whey",
+                "Available Sizes": "2 kg",
+                "Price": 1600,
+                "Flavor": "Chocolate",
+                "Product URL": "https://example.com/products/whey-2kg",
+            }
+        ),
+        _source_row(
+            **{
+                "Product ID": "PROD-003",
+                "Product Name": "Shaker",
+                "Category": "Sports Accessories (أكسسوارات رياضية)",
+                "Available Sizes": "700 ml",
+                "Price": 150,
+                "Product URL": "https://example.com/products/shaker",
+            }
+        ),
+    ]
+    path = _source_workbook(tmp_path, rows)
+
+    report = import_products(session, path)
+    session.commit()
+
+    assert session.query(Product).count() == 2
+    assert session.query(ProductVariant).count() == 3
+    assert report.source_metadata is not None
+    assert report.source_metadata.variants == 3
+
+    whey = session.query(Product).filter(Product.name == "Whey").one()
+    assert whey.price is None
+    assert whey.price_min == Decimal("900.00")
+    assert whey.price_max == Decimal("1600.00")
+    assert {variant.product_url for variant in whey.variants} == {
+        "https://example.com/products/whey-1kg",
+        "https://example.com/products/whey-2kg",
+    }
+    assert {variant.flavor for variant in whey.variants} == {
+        "Vanilla",
+        "Chocolate",
+    }
+
+
+def test_xlsx_placeholder_values_become_null(
+    session: Session, tmp_path: Path
+) -> None:
+    rows = [
+        _source_row(
+            **{
+                "Description": None,
+                "Ingredients": "غير متوفر (المتجر لا ينشر بيانات المكونات)",
+                "Specifications": "غير متوفر",
+                "Flavor": "غير محدد",
+                "Warnings": "لا ينطبق",
+            }
+        )
+    ]
+    path = _source_workbook(tmp_path, rows)
+
+    import_products(session, path)
+    session.commit()
+
+    product = session.query(Product).one()
+    assert product.description is None
+    assert product.ingredients is None
+    assert product.specifications is None
+    assert product.flavor is None
+    assert product.warnings is None
+
+
+def test_xlsx_price_range_is_kept_as_min_max(
+    session: Session, tmp_path: Path
+) -> None:
+    rows = [_source_row(**{"Price": "125 - 140", "Product Name": "Sauce"})]
+    path = _source_workbook(tmp_path, rows)
+
+    report = import_products(session, path)
+    session.commit()
+
+    product = session.query(Product).one()
+    assert product.price is None
+    assert product.price_min == Decimal("125.00")
+    assert product.price_max == Decimal("140.00")
+    assert report.source_metadata is not None
+    assert any("price range" in note for note in report.source_metadata.price_warnings)
+
+
+def test_xlsx_source_guard_requires_main_products_sheet(tmp_path: Path) -> None:
+    path = _source_workbook(tmp_path, [_source_row()], sheet="Products")
+
+    with pytest.raises(SourceGuardError, match="Main Products"):
+        load_xlsx_records(path)
+
+
+def test_xlsx_source_guard_requires_columns(tmp_path: Path) -> None:
+    workbook = openpyxl.Workbook()
+    worksheet = workbook.active
+    worksheet.title = SOURCE_SHEET
+    worksheet.append(["Product ID", "Product Name", "Price"])
+    worksheet.append(["PROD-001", "Creatine", 500])
+    path = tmp_path / "missing-columns.xlsx"
+    workbook.save(path)
+
+    with pytest.raises(SourceGuardError, match="missing required columns"):
+        load_xlsx_records(path)
+
+
+def test_xlsx_source_guard_rejects_sample_rows(tmp_path: Path) -> None:
+    rows = [_source_row(**{"Product Name": "عينة مجانية بروتين"})]
+    path = _source_workbook(tmp_path, rows)
+
+    with pytest.raises(SourceGuardError, match="sample/offer"):
+        load_xlsx_records(path)

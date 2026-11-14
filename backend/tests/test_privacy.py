@@ -1,9 +1,19 @@
-"""Basic privacy checks (SID 6.3 / 12.6)."""
+"""Privacy and secrets policy checks (SID 12.6).
+
+The repository is private and the real catalog is a committed dataset, so the
+old store-identifier scan is retired. What remains is a secrets policy:
+
+* no ``.env`` file, database, or local working folder is tracked;
+* ``Data/source/`` and ``Data/clean/`` are intentionally committed;
+* ``backend.scripts.scan_secrets`` finds no credentials in tracked files.
+"""
 
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+
+from backend.scripts.scan_secrets import scan
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -19,36 +29,63 @@ def _tracked(*paths: str) -> list[str]:
     return [line for line in result.stdout.splitlines() if line.strip()]
 
 
-def test_gitignore_blocks_private_data_and_secrets() -> None:
+def test_gitignore_blocks_local_folders_and_secrets() -> None:
     text = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
-    assert "Data/private/" in text
-    assert ".env" in text
-    assert "database/storage/*" in text
+    for entry in (
+        ".env",
+        "Data/private/",
+        "Data/work/",
+        "Data/archive/",
+        "database/storage/*",
+        "ai/evals/results/",
+    ):
+        assert entry in text
 
 
-def test_no_private_files_are_tracked() -> None:
+def _is_ignored(path: str) -> bool:
+    result = subprocess.run(
+        ["git", "check-ignore", "-q", path],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode == 0
+
+
+def test_source_and_clean_are_committed_paths() -> None:
+    assert not _is_ignored("Data/source/products.json")
+    assert not _is_ignored("Data/clean/products_clean.json")
+    assert _is_ignored("Data/private/anything.json")
+    assert _is_ignored("Data/work/anything.json")
+    assert _is_ignored("Data/archive/anything.json")
+
+
+def test_no_private_or_work_files_are_tracked() -> None:
     assert _tracked("Data/private") == []
+    assert _tracked("Data/work") == []
+    assert _tracked("Data/archive") == []
 
 
-def test_no_real_env_file_is_tracked() -> None:
+def test_no_database_files_are_tracked() -> None:
     tracked = _tracked()
     leaked = [
         path
         for path in tracked
+        if Path(path).suffix.lower() in {".db", ".sqlite", ".sqlite3"}
+        or path.endswith(".db.bak")
+    ]
+    assert leaked == []
+
+
+def test_no_real_env_file_is_tracked() -> None:
+    leaked = [
+        path
+        for path in _tracked()
         if Path(path).name.startswith(".env") and not path.endswith(".env.example")
     ]
     assert leaked == []
 
 
-def test_demo_folder_has_no_product_files() -> None:
-    assert not (REPO_ROOT / "Data" / "demo" / "products").exists()
-
-
-def test_only_anonymized_knowledge_is_committed_under_demo() -> None:
-    allowed = {
-        "Data/demo/.gitkeep",
-        "Data/demo/policies/policies.json",
-        "Data/demo/faqs/faqs.json",
-    }
-    tracked = set(_tracked("Data/demo"))
-    assert tracked <= allowed
+def test_secrets_scan_finds_nothing() -> None:
+    findings = scan(REPO_ROOT)
+    assert [str(finding) for finding in findings] == []
