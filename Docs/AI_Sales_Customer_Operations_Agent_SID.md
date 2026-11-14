@@ -19,7 +19,7 @@ These rules apply to whoever implements this document (human or coding agent).
 4. Do not add features outside the MVP scope (Section 1.3) without approval.
 5. Do not add RAG, vector databases, or multi-agent crews in the first release.
 6. Before proposing an architectural change, state the reason, alternatives, and impact.
-7. Never use the real store's name or identity in the UI or branding.
+7. Never use the real store's name or identity in the app's own name, logo, or page titles. Real brands and product URLs may appear in the catalog because they are data, not branding.
 8. Never invent configuration values or default secrets. Open items (Section 16) are resolved only when the related phase starts.
 9. Never claim WhatsApp works before a real inbound message is received and a real reply is delivered.
 10. First action after approval: set up the repository and environment and run FastAPI and Next.js locally. No AI or WhatsApp logic before the foundation works.
@@ -39,7 +39,7 @@ The goal is a strong working **demo** that proves the idea, not a full SaaS. The
 - Sector: e-commerce, small and medium stores. Region: Egypt and the Gulf.
 - Languages: the AI understands Arabic (Egyptian and Gulf dialects, plus Arabizi) and English.
 - Demo store type: supplements.
-- Files from a real store are used **as dataset only**. The store's name, phone numbers, social handles, and branding must not appear in the UI or in AI answers (see anonymization step in Section 6.3).
+- The dataset is the real store catalog: the approved `Main Products` workbook under `Data/source/`, committed because this repository is private. The database is built only from that workbook; no synthetic, sample, or demo products are ever loaded. The app's own name, logo, and page titles avoid the store identity, while real brands and product URLs are kept in the catalog (Open Item 6).
 
 ### 1.3 MVP Scope
 
@@ -345,18 +345,20 @@ Business hours are not stored in the DB; they come from `BUSINESS_HOURS_TEXT` in
 
 ### 6.3 Ingestion
 
-**Products** (Excel/CSV; dashboard upload or `scripts/import_products`):
+**Products** (`scripts/import_products` / `scripts/seed_data`, from `Data/source/`):
 
-- Mapping from source columns to schema is fixed in Phase 1 after inspecting the files.
-- Validation: required name; numeric non-negative price; currency present; duplicate detection; `product_url` must be a valid http(s) URL when present.
-- Missing fields stay `NULL`; never guess or generate values.
-- Upsert by `external_product_key`, else by normalized name.
-- Keep `source_updated_at`.
-- Return a row-level validation report.
+- The approved source is the `Main Products` sheet of the real workbook. A source guard fails the import when the sheet or a required column is missing, when a product ID repeats, when a URL is invalid, or when a sample/offer row appears.
+- One source row is one variant. Rows with the same normalized name, brand, and category become one product; each row keeps its own price, size, flavor, SKU, and `product_url` on its variant. The current workbook has 229 rows → 197 products / 229 variants / 10 categories.
+- Whole-cell placeholders (`غير متوفر`, `غير متاح`, `غير محدد`, `غير مصنف`, `لا يوجد`, `لا ينطبق`, `غير معروف`, `n/a`, `none`, `null`) become `NULL`. Nothing is guessed.
+- `product_url` must be a valid http(s) URL when present; Arabic path segments are kept as-is.
+- A price range in one row (`125 - 140`) is stored as `price_min` / `price_max` with `price = NULL`. When variants disagree, the product price is `NULL` and the range is kept.
+- Upsert by `external_product_key`; `seed_data` rebuilds the catalog by default.
+- The import reconciles row counts, per-category counts, and per-brand counts against the workbook's `ملخص` and `Brands` sheets, and writes `Data/clean/products_clean.json` plus `Data/clean/cleaning_report.md`.
+- Missing fields stay `NULL`; a row-level validation report is always produced.
 
-**Policies and FAQs** (`scripts/import_knowledge`): read anonymized structured files from `Data/demo/policies/` and `Data/demo/faqs/`, upsert into the DB tables, enforce the context size cap.
+**Policies and FAQs** (`scripts/prepare_knowledge_source`, `scripts/import_knowledge`): flatten the raw policy export into `Data/source/policies.json` and `Data/source/faqs.json`, upsert into the DB tables, and enforce the context size cap.
 
-**Anonymization (required before import completes):** scan policies and FAQs for the real store's name, phone numbers, emails, and social handles; remove or replace them after manual review.
+**Anonymization (optional):** the repository is private and the real catalog is the dataset, so anonymization is not part of the import pipeline. `scripts/anonymize_knowledge` stays as an optional utility that writes to the gitignored `Data/work/anonymized/`; the normal import never calls it.
 
 ### 6.4 Product Search
 
@@ -512,15 +514,20 @@ ai-sales-support-agent/
 ├── .env.example               # backend, ai, database (root .env)
 ├── requirements.txt           # all Python dependencies
 ├── requirements-dev.txt       # pytest and dev tools
-├── pytest.ini                 # pythonpath = ., testpaths for all three
+├── pytest.ini                 # pythonpath = ., testpaths for the packages and tests/
 │
 ├── Docs/
 │   ├── AI_Sales_Customer_Operations_Agent_SID.md
 │   └── dashboard-prototype.html   # visual reference for the dashboard
 │
 ├── Data/
-│   ├── private/               # real-store raw files (gitignored)
-│   └── demo/                  # anonymized products, policies/, faqs/ (committed)
+│   ├── source/                # approved workbook + policies.json, faqs.json (committed)
+│   ├── clean/                 # products_clean.json + cleaning_report.md (committed)
+│   ├── work/                  # local reports, diagnostics, DB backup (gitignored)
+│   ├── archive/               # superseded exports (gitignored)
+│   └── private/               # private working files (gitignored)
+│
+├── tests/                     # integration test against the real workbook
 │
 ├── database/                  # data layer; imports nothing from ai/ or backend/
 │   ├── alembic.ini
@@ -545,8 +552,8 @@ ai-sales-support-agent/
 │   ├── schemas/               # API request/response schemas (Pydantic)
 │   ├── conversations/         # state machine, ai_jobs queue + single worker, handoff, auto-resolve
 │   ├── channels/              # website, whatsapp adapters
-│   ├── ingestion/             # product and knowledge import, anonymizer
-│   ├── scripts/               # seed_owner, import_products, import_knowledge
+│   ├── ingestion/             # product and knowledge import, optional anonymizer
+│   ├── scripts/               # seed_owner, seed_data, import_products, import_knowledge, scan_secrets
 │   └── tests/
 │
 └── frontend/                  # Next.js (its own Node project)
@@ -657,12 +664,13 @@ Values marked with a phase are decided when that phase starts. Do not invent the
 
 ### 12.6 Data and Git Safety
 
-- The real store's raw files stay in `Data/private/`. Their file names contain the real store's name, so they must never be committed or pushed.
-- `Data/demo/` holds only anonymized outputs (products, policies, FAQs) and is the only data folder allowed in Git.
-- `.gitignore` must block at least: `.env`, `.env.local`, `Data/private/`, `database/storage/`, `.venv/`, `__pycache__/`, `node_modules/`, `.next/`.
-- Before the first commit, run `git status` and confirm nothing from `Data/private/` is staged.
-- If a private file was already committed: remove it from tracking and, if it was pushed to a public repository, treat it as leaked (rewrite history or recreate the repository).
-- The implementation may read `Data/private/` to inspect and import, but must never copy the store's name or identifiers into code, docs, tests, prompts, or logs.
+- The repository is **private**, so the real catalog is a committed dataset: `Data/source/` (workbook + policy/FAQ JSON) and `Data/clean/` (cleaned catalog + report) are tracked.
+- Local working folders stay out of Git: `Data/work/`, `Data/archive/`, and `Data/private/`.
+- No synthetic, sample, or demo product dataset may be loaded into the database, and no non-test script may read one. Unit tests use in-memory fixtures; `tests/test_real_source.py` imports the committed workbook.
+- `.gitignore` must block at least: `.env`, `.env.local`, `Data/work/`, `Data/archive/`, `Data/private/`, `database/storage/`, `ai/evals/results/`, `.venv/`, `__pycache__/`, `node_modules/`, `.next/`. It must not block `Data/source/` or `Data/clean/`.
+- Before every commit, run `git status` and `python -m backend.scripts.scan_secrets`; the scan (which replaces the retired store-identifier scan) must report zero findings.
+- If a secret or `.env` file was already committed: remove it from tracking, rotate the credential, and treat a pushed secret as leaked (rewrite history or recreate the repository).
+- Real brand names and product URLs may appear in tracked data, the catalog UI, tests, and prompts. The store identity is excluded only from the app's own name, logo, and page titles.
 
 ---
 
@@ -676,17 +684,17 @@ Values marked with a phase are decided when that phase starts. Do not invent the
 - FastAPI and Next.js running; `.env.example`; `.gitignore`.
 - Frontend ↔ backend connectivity check.
 
-**Acceptance:** both run locally from the commands in Section 12.4, `ai`, `database`, and `backend` import each other correctly from the repo root, the boundary test (Section 12.2) passes, the frontend reaches the backend, and `.gitignore` blocks `.env`, `Data/private/`, and `database/storage/` with no secrets or real-store files in Git.
+**Acceptance:** both run locally from the commands in Section 12.4, `ai`, `database`, and `backend` import each other correctly from the repo root, the boundary test (Section 12.2) passes, the frontend reaches the backend, and `.gitignore` blocks `.env`, local data folders, and `database/storage/` with no secrets in Git.
 
 ### Phase 1: Database and Data Ingestion
 
 - SQLite models, Alembic migrations, WAL/pragmas.
 - Inspect data files; fix column mapping; **variants gate** (Section 6.1).
-- Product importer with validation report; `import_knowledge` script; anonymization pass; `product_url` validation.
+- Product importer with source guard, validation report, placeholder cleaning, and `product_url` validation; `seed_data` runs the product and knowledge imports from `Data/source/`.
 - Normalization utilities, synonyms file, SQL product search with ranking.
-- Seed scripts (owner, demo data).
+- Seed script for the owner account; no synthetic product dataset.
 
-**Acceptance:** data is imported and retrievable; missing fields are never guessed; validation report is accurate; Arabic and Arabizi product searches return expected results; anonymization review done; knowledge size cap enforced.
+**Acceptance:** the real workbook is imported and retrievable; missing fields are never guessed; validation and reconciliation reports are accurate; `tests/test_real_source.py` passes; Arabic and Arabizi product searches return expected results; knowledge size cap enforced; `python -m backend.scripts.scan_secrets` reports zero findings.
 
 ### Phase 2: Conversation Backend
 
@@ -833,7 +841,7 @@ Build a reference question set covering Egyptian Arabic, Gulf Arabic, Arabizi, a
 3. Tunnel choice: ngrok or Cloudflare Tunnel (Phase 6).
 4. Final column mapping from Excel/JSON, and whether variants exist (Phase 1).
 5. Branding and the demo app name (before Phase 5).
-6. `product_url` points to the real store's domain: keep as-is for the demo, or rewrite/mask it so the store is not identifiable (decide before Phase 8).
+6. ~~`product_url` points to the real store's domain: keep as-is for the demo, or rewrite/mask it so the store is not identifiable (decide before Phase 8).~~ **Resolved:** the repository is private and the real catalog is the dataset, so product URLs and real brand names are kept exactly as in the source. Only the app's own name, logo, and page titles avoid the store identity.
 7. Values for `AUTO_RESOLVE_HOURS`, `REOPEN_WINDOW_HOURS`, `HISTORY_MESSAGE_LIMIT`, `LLM_MAX_CALLS_PER_DAY`, `LLM_MAX_TOOL_ROUNDS`, `KNOWLEDGE_CONTEXT_MAX_CHARS`, `AI_JOB_MAX_ATTEMPTS`, `CHAT_MAX_MESSAGE_CHARS`, `CHAT_MAX_MESSAGES_PER_HOUR`, `CHAT_SESSIONS_PER_IP_PER_HOUR`, `WIDGET_ALLOWED_ORIGINS`, and `BUSINESS_HOURS_TEXT`.
 
 Do not invent these values or use default secrets.
@@ -843,7 +851,7 @@ Do not invent these values or use default secrets.
 ## 17. Definition of Done
 
 - Frontend and backend run locally; the dashboard requires login with role checks.
-- Products are imported (anonymized) and viewable in the dashboard; policies and FAQs are loaded by script.
+- Products are imported from the committed real workbook and viewable in the dashboard; policies and FAQs are loaded by script.
 - Website Live Chat works end to end.
 - Real WhatsApp Cloud API receives and sends via a tunnel, with signature verification.
 - Both channels use the same conversation and AI services.

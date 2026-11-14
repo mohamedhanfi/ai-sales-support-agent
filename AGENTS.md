@@ -7,6 +7,9 @@ Rules for anyone (human or coding agent) working in this repository. The source 
 - `Docs/AI_Sales_Customer_Operations_Agent_SID.md` — implementation document (SID)
 - `Docs/dashboard-prototype.html` — visual reference for the Arabic RTL dashboard
 - `README.md` — setup and run commands
+- `Data/source/` — committed real catalog workbook and policy/FAQ JSON (the only dataset)
+- `Data/clean/` — committed importer output and cleaning report
+- `tests/test_real_source.py` — integration test that imports the real workbook
 - `frontend/src/app/playground/page.tsx` — development-only AI playground (never part of a deployment)
 
 ## Execution rules (SID Section 0, condensed)
@@ -17,7 +20,7 @@ Rules for anyone (human or coding agent) working in this repository. The source 
 4. Do not add features outside the MVP scope without approval.
 5. No RAG, vector databases, or multi-agent crews in the first release.
 6. Before proposing an architectural change, state the reason, alternatives, and impact.
-7. Never use the real store's name or identity in the UI or branding.
+7. Never use the real store's name or identity in the app's own name, logo, or page titles. The catalog keeps real brands and product URLs; those are data, not branding.
 8. Never invent configuration values or default secrets; open items are resolved when the related phase starts.
 9. Never claim WhatsApp works before a real inbound message is received and a real reply is delivered.
 10. The foundation (FastAPI + Next.js) must run before any AI or WhatsApp logic.
@@ -33,13 +36,14 @@ Rules for anyone (human or coding agent) working in this repository. The source 
 
 ## Data and Git safety (SID Section 12.6)
 
-- Real-store raw files stay in `Data/private/`. Their file names contain the store's name, so they must never be committed or pushed.
-- `Data/demo/` holds only anonymized outputs (products, policies, FAQs) and is the only data folder allowed in Git.
-- Never copy the store's name or identifiers into code, docs, tests, prompts, logs, or commit messages.
-- Only `.env.example` files are committed. Never create or commit a real `.env` / `.env.local`, and never expose secrets in the frontend or logs.
+- The repository is **private**, so the real catalog is a committed dataset.
+- `Data/source/` (real workbook + policy/FAQ JSON) and `Data/clean/` (importer output) are tracked. `Data/work/`, `Data/archive/`, and `Data/private/` are gitignored.
+- Never load synthetic, sample, or demo products into the database. Product data comes only from `Data/source/`; tests use in-memory fixtures.
+- Real brand names and product URLs may appear in tracked data, the catalog UI, and test fixtures. Only the app's own name, logo, and page titles avoid the store identity.
+- Only `.env.example` files are committed. Never create or commit a real `.env` / `.env.local`, a database file, a backup, or eval results, and never expose secrets in the frontend or logs.
 - Do not invent configuration values. Fields marked "decided later" in SID Section 12.5 stay empty.
-- Before any commit, run `git status` and confirm nothing from `Data/private/` or any `.env` file is staged.
-- If a private file was committed: remove it from tracking; if it was pushed to a public repository, treat it as leaked.
+- Before any commit, run `git status` and `python -m backend.scripts.scan_secrets`. Nothing from `Data/work/`, `Data/archive/`, `Data/private/`, `database/storage/`, or any `.env` file may be staged.
+- If a secret or `.env` file was committed: remove it from tracking, rotate the credential, and treat a pushed secret as leaked.
 
 ## Commands (SID Section 12.4)
 
@@ -49,6 +53,8 @@ Run all Python commands from the repository root.
 |---|---|
 | Setup | `pip install -r requirements.txt -r requirements-dev.txt` |
 | Migrations | `alembic -c database/alembic.ini upgrade head` |
+| Seed data | `python -m backend.scripts.seed_data` (products + policies/FAQs from `Data/source/`) |
+| Secrets scan | `python -m backend.scripts.scan_secrets` |
 | API | `uvicorn backend.main:app --reload` |
 | Scripts | `python -m backend.scripts.<name>` |
 | Tests | `pytest` |

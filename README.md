@@ -13,7 +13,22 @@ This is a local demo, not a production multi-tenant setup.
 
 ## Data
 
-Real-store raw files live in the gitignored `Data/private/` and are used as a dataset only. They must never be committed, and the store's name or identifiers must never appear in code, docs, tests, prompts, or logs. Only anonymized outputs belong in `Data/demo/`.
+The repository is private, so the approved real catalog is committed:
+
+- `Data/source/` — the real `Main Products` workbook plus the flattened policy/FAQ JSON. This is the only dataset the database is built from.
+- `Data/clean/` — the importer's cleaned catalog (`products_clean.json`) and its report (`cleaning_report.md`).
+- `Data/work/` — local reports, diagnostics, and the database backup (gitignored).
+- `Data/archive/` — superseded exports kept locally (gitignored).
+- `Data/private/` — leftover private/anonymization working files (gitignored).
+
+No synthetic, sample, or demo product data is ever loaded into the database; unit tests use small in-memory fixtures only. The store's real brands and product URLs are kept in the catalog (SID Open Item 6); only the app's own name, logo, and page titles avoid the store identity.
+
+Rebuild the catalog and knowledge base from source:
+
+```bash
+python -m backend.scripts.seed_data
+python -m backend.scripts.scan_secrets
+```
 
 ## Setup and run
 
@@ -25,6 +40,8 @@ Run all Python commands from the repository root.
 | Setup | `pip install -r requirements.txt -r requirements-dev.txt` |
 | Frontend setup | `cd frontend` then `npm install` |
 | Migrations | `alembic -c database/alembic.ini upgrade head` |
+| Seed products + knowledge | `python -m backend.scripts.seed_data` |
+| Secrets scan | `python -m backend.scripts.scan_secrets` |
 | API | `uvicorn backend.main:app --reload` |
 | Frontend | `cd frontend` then `npm run dev` |
 | Scripts | `python -m backend.scripts.<name>` |
@@ -55,6 +72,8 @@ With `APP_ENV=development` the API mounts `POST /api/dev/reply` and the frontend
 - `ai/` — AI service and stable `generate_reply()` interface (imports `database/` only)
 - `backend/` — FastAPI app (imports `ai/` and `database/`)
 - `database/` — SQLAlchemy models, Alembic migrations, search helpers (imports neither)
+- `Data/` — committed source/clean data and gitignored working folders (see above)
 - `frontend/` — Next.js dashboard
+- `tests/` — integration tests against the committed real source
 
 The dashboard screens currently run on clearly labelled demo data; the only backend call wired so far is `GET /api/health`.
