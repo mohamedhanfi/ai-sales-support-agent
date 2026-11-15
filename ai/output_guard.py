@@ -213,14 +213,22 @@ def extract_prices(text: str) -> list[PriceValue]:
         currency: str | None = None
         for alias_start, alias_end, code in alias_positions:
             gap = alias_start - end if alias_start >= end else start - alias_end
-            if 0 <= gap <= 6:
-                currency = code
-                break
+            if not (0 <= gap <= 6):
+                continue
+            # A currency on another line belongs to another row, not this
+            # number: in a bullet list "EGP 1,490\n• 2." the "2" is an index.
+            between = (
+                text[end:alias_start] if alias_start >= end else text[alias_end:start]
+            )
+            if "\n" in between:
+                continue
+            currency = code
+            break
 
         if currency is None:
             for key_start, key_end in keyword_positions:
                 gap = start - key_end
-                if 0 <= gap <= 20:
+                if 0 <= gap <= 20 and "\n" not in text[key_end:start]:
                     currency = None
                     break
             else:

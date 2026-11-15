@@ -5,10 +5,18 @@ from sqlalchemy.orm import Session
 
 from ai.agent import AgentError, AgentRun, DailyCapReached
 from ai.config import AISettings
-from ai.contract import ActiveFaq, ActivePolicy, GenerateReplyRequest, Message
+from ai.contract import (
+    ActiveFaq,
+    ActivePolicy,
+    FunnelState,
+    GenerateReplyRequest,
+    Message,
+)
 from ai.output_guard import PriceValue
 from ai.service import generate_reply
 from ai.tools import ToolResult
+from database.models import Product, ProductVariant
+from database.search.normalize import normalize
 
 
 class ScriptedRunner:
@@ -24,7 +32,7 @@ class ScriptedRunner:
         return result
 
 
-def request(text: str = "عندكم واي بروتين؟") -> GenerateReplyRequest:
+def request(text: str = "الشحن بكام؟") -> GenerateReplyRequest:
     return GenerateReplyRequest(
         messages=[Message(sender_type="customer", text=text)],
         channel="website",
@@ -38,10 +46,10 @@ def settings() -> AISettings:
 
 def priced_run(text: str, amount: str = "1500") -> AgentRun:
     tool = ToolResult(
-        name="search_products",
-        arguments={"keywords": "واي"},
+        name="find_products",
+        arguments={"query": "واي"},
         source={"table": "products", "id": 1, "updated_at": None},
-        data={"count": 1},
+        data={"total_matches": 1},
         prices=(PriceValue(Decimal(amount), "EGP", product_id=1),),
     )
     return AgentRun(text=text, tool_results=[tool])
@@ -61,6 +69,53 @@ def test_health_question_hands_off_without_llm() -> None:
     assert result.text
 
 
+def test_numeric_answer_keeps_the_previous_language(session: Session) -> None:
+    product = Product(
+        external_product_key="demolab:whey",
+        name="واي بروتين",
+        brand="DemoLab",
+        brand_key="demolab",
+        category_key="whey_protein",
+        category_ar="منتجات واي بروتين",
+        subtypes=["whey"],
+        is_active=True,
+        name_norm=normalize("واي بروتين"),
+        brand_norm=normalize("DemoLab"),
+        category_norm=normalize("whey protein"),
+        variants=[
+            ProductVariant(
+                external_variant_key="v1",
+                size_label="2 kg",
+                price=Decimal("1500"),
+                currency="EGP",
+                flavors=[],
+            )
+        ],
+    )
+    session.add(product)
+    session.commit()
+    request = GenerateReplyRequest(
+        messages=[
+            Message(sender_type="ai", text="Type a number, or type no limit."),
+            Message(sender_type="customer", text="1"),
+        ],
+        funnel_state=FunnelState(
+            stage="category",
+            category_key="whey_protein",
+            last_options=[
+                {"index": 1, "kind": "brand", "label": "DemoLab", "key": "demolab"}
+            ],
+        ),
+        channel="website",
+    )
+
+    result = generate_reply(request, session=session)
+
+    assert result.llm_called is False
+    assert result.language == "en"
+    assert "Products from DemoLab" in result.text
+
+
 def test_agent_reply_with_grounded_price_is_sent(session: Session) -> None:
     runner = ScriptedRunner([priced_run("سعره 1500 جنيه")])
 
@@ -74,7 +129,7 @@ def test_agent_reply_with_grounded_price_is_sent(session: Session) -> None:
     assert result.action == "reply"
     assert result.text == "سعره 1500 جنيه"
     assert result.language == "ar"
-    assert result.tool_calls[0].tool == "search_products"
+    assert result.tool_calls[0].tool == "find_products"
     assert runner.calls == 1
 
 
@@ -106,7 +161,7 @@ def test_model_handoff_reason_is_returned(session: Session) -> None:
     )
 
     result = generate_reply(
-        request("المنتج وصل بايظ"),
+        request("عندي شكوى من الطلب"),
         session=session,
         runner=runner,
         settings=settings(),

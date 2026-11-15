@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ai.agent import AIConfigurationError
-from ai.contract import GenerateReplyRequest, Message as AIMessage
+from ai.contract import FunnelState, GenerateReplyRequest, Message as AIMessage
 from ai.service import generate_reply
 from backend.api.conversations import get_session
 from backend.conversations.worker import load_knowledge
@@ -31,6 +31,7 @@ class DevMessage(BaseModel):
 
 class DevReplyRequest(BaseModel):
     messages: list[DevMessage] = Field(min_length=1, max_length=50)
+    funnel_state: FunnelState | None = None
 
 
 @router.post("/reply")
@@ -55,6 +56,7 @@ def dev_reply(
         policies=policies,
         faqs=faqs,
         channel="website",
+        funnel_state=payload.funnel_state,
     )
 
     try:

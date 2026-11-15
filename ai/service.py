@@ -1,14 +1,16 @@
 """AI service entry point (SID 5.2, 12.3).
 
-Pipeline: ``pre-router -> agent (LLM + tools) -> output guard``.
+Pipeline: ``pre-router -> deterministic funnel -> agent (LLM + tools) -> guard``.
 
-The service is pure with respect to conversation state: it never writes
-messages, never changes a status, and never calls the backend. Handoff is
-returned to the caller, which applies it (SID 12.2 rules 3-4).
+The funnel answers ordinary catalog journeys without an LLM. Only unknown or
+reasoning-heavy questions reach the model. The service is pure with respect to
+conversation state: it never writes messages and never changes a status; the
+backend persists ``funnel_state`` and applies handoff.
 """
 
 from __future__ import annotations
 
+import re
 import time
 
 from sqlalchemy.orm import Session
@@ -27,6 +29,7 @@ from ai.contract import (
     ActiveFaq,
     ActivePolicy,
     Channel,
+    FunnelState,
     GenerateReplyRequest,
     GenerateReplyResult,
     Language,
@@ -35,10 +38,12 @@ from ai.contract import (
     SenderType,
     ToolCall,
 )
+from ai.funnel import resolve
 from ai.language import detect_language
 from ai.output_guard import check_reply
 from ai.pre_router import load_rules, route
-from ai.prompts import build_knowledge_context, build_messages
+from ai.prompts import build_funnel_summary, build_knowledge_context, build_messages
+from ai.text import sanitize_markdown
 
 RETRY_ATTEMPTS = 2
 MAX_RETRY_WAIT_SECONDS = 2.0
@@ -56,6 +61,26 @@ def _latest_customer(messages: list[Message]) -> Message | None:
     return None
 
 
+_LETTER_RE = re.compile(r"[A-Za-z\u0600-\u06ff]")
+
+
+def _reply_language(request: GenerateReplyRequest, decision_language: Language) -> Language:
+    """Keep the conversation language when the customer only sends a number.
+
+    A bare ``1`` carries no language signal, so it is answered in the language
+    of the last AI/staff message instead of resetting an English thread to
+    Arabic.
+    """
+
+    latest = _latest_customer(request.messages)
+    if latest is not None and _LETTER_RE.search(latest.text or ""):
+        return decision_language
+    for message in reversed(request.messages):
+        if message.sender_type in ("ai", "human") and message.text:
+            return detect_language(message.text)  # type: ignore[arg-type]
+    return decision_language
+
+
 def _result_for_handoff(
     language: Language,
     reason: str,
@@ -63,7 +88,9 @@ def _result_for_handoff(
     *,
     blocked_reason: str | None = None,
     error_kind: str | None = None,
+    state: FunnelState | None = None,
 ) -> GenerateReplyResult:
+    active = state or FunnelState()
     return GenerateReplyResult(
         action="handoff",
         text=text,
@@ -71,6 +98,9 @@ def _result_for_handoff(
         handoff_reason=reason,
         blocked_reason=blocked_reason,
         error_kind=error_kind,
+        stage=active.stage,
+        llm_called=False,
+        funnel_state=active,
     )
 
 
@@ -86,9 +116,9 @@ def generate_reply(
 ) -> GenerateReplyResult:
     """Produce the assistant reply for one customer message.
 
-    ``session`` is required when the request reaches the LLM so the product
-    tools can query ``database/``. ``runner`` and ``settings`` are injectable
-    for tests and for recorded evaluation runs.
+    ``session`` is required when the request reaches the funnel or the LLM so
+    catalog tools can query ``database/``. ``runner`` and ``settings`` are
+    injectable for tests and recorded evaluation runs.
     """
 
     if not request.messages:
@@ -98,6 +128,8 @@ def generate_reply(
     if latest is None:
         raise ValueError("request must contain at least one customer message")
 
+    state = request.funnel_state or FunnelState()
+
     # 1. Deterministic pre-router.
     decision = route(latest.text, message_type=latest.message_type)
     if decision.action == "handoff":
@@ -105,9 +137,33 @@ def generate_reply(
             decision.language,
             decision.handoff_reason or "system_error",
             decision.text,
+            state=state,
         )
 
-    # 2. Agent.
+    # 2. Deterministic funnel (no LLM).
+    language = _reply_language(request, decision.language)
+    turn = resolve(session, latest.text, state, language) if session else None
+    if turn is not None:
+        text = sanitize_markdown(turn.reply)
+        guard = check_reply(text, turn.prices)
+        if not guard.ok:
+            return _result_for_handoff(
+                turn.language,
+                "system_error",
+                _fallback(turn.language, "blocked"),
+                blocked_reason=guard.blocked_reason,
+                state=turn.state,
+            )
+        return GenerateReplyResult(
+            action="reply",
+            text=text,
+            language=turn.language,
+            stage=turn.stage,
+            llm_called=False,
+            funnel_state=turn.state,
+        )
+
+    # 3. Agent fallback.
     if session is None:
         raise AIConfigurationError(
             "a database session is required when the request reaches the agent"
@@ -130,6 +186,7 @@ def generate_reply(
         request,
         history_limit=limit,
         knowledge_context=knowledge,
+        funnel_summary=build_funnel_summary(state),
     )
 
     last_error: AgentError | None = None
@@ -142,35 +199,35 @@ def generate_reply(
             break
         except DailyCapReached as error:
             return _result_for_handoff(
-                decision.language,
+                language,
                 "system_error",
-                _fallback(decision.language, "system_error"),
+                _fallback(language, "system_error"),
                 error_kind=error.kind,
+                state=state,
             )
         except AgentError as error:
             last_error = error
             if not error.retryable or attempt + 1 >= RETRY_ATTEMPTS:
                 return _result_for_handoff(
-                    decision.language,
+                    language,
                     "system_error",
-                    _fallback(decision.language, "system_error"),
+                    _fallback(language, "system_error"),
                     error_kind=error.kind,
+                    state=state,
                 )
-            # One retry for transient failures (SID 5.9). Honour Retry-After
-            # within a small bound so a single slow call cannot stall the
-            # worker for long.
             if error.retry_after:
                 time.sleep(min(error.retry_after, MAX_RETRY_WAIT_SECONDS))
 
     if run is None:
-        # Defensive: the loop either returns or sets ``run``.
         raise last_error or AgentError("error", "agent produced no result")
 
+    text = sanitize_markdown(run.text)
+
     if run.handoff_reason:
-        language = detect_language(run.text) if run.text else decision.language
+        language = detect_language(text) if text else language
         return GenerateReplyResult(
             action="handoff",
-            text=run.text,
+            text=text,
             language=language,
             handoff_reason=run.handoff_reason,
             tool_calls=run.tool_calls,
@@ -178,11 +235,14 @@ def generate_reply(
             latency_ms=run.latency_ms,
             prompt_tokens=run.prompt_tokens,
             completion_tokens=run.completion_tokens,
+            stage=state.stage,
+            llm_called=True,
+            funnel_state=state,
         )
 
-    # 3. Output guard.
-    guard = check_reply(run.text, run.prices)
-    language = detect_language(run.text) if run.text else decision.language
+    # 4. Output guard.
+    guard = check_reply(text, run.prices)
+    language = detect_language(text) if text else language
     if not guard.ok:
         return GenerateReplyResult(
             action="handoff",
@@ -195,17 +255,23 @@ def generate_reply(
             latency_ms=run.latency_ms,
             prompt_tokens=run.prompt_tokens,
             completion_tokens=run.completion_tokens,
+            stage=state.stage,
+            llm_called=True,
+            funnel_state=state,
         )
 
     return GenerateReplyResult(
         action="reply",
-        text=run.text,
+        text=text,
         language=language,
         tool_calls=run.tool_calls,
         model=run.model,
         latency_ms=run.latency_ms,
         prompt_tokens=run.prompt_tokens,
         completion_tokens=run.completion_tokens,
+        stage=state.stage,
+        llm_called=True,
+        funnel_state=state,
     )
 
 
@@ -214,6 +280,7 @@ __all__ = [
     "ActiveFaq",
     "ActivePolicy",
     "Channel",
+    "FunnelState",
     "GenerateReplyRequest",
     "GenerateReplyResult",
     "Language",

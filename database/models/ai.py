@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -50,6 +51,11 @@ class AiRun(Base):
     latency_ms: Mapped[int | None] = mapped_column(nullable=True)
     prompt_tokens: Mapped[int | None] = mapped_column(nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(nullable=True)
+    # Funnel diagnostics (SID 6.1). `stage` is the funnel stage of the reply.
+    stage: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    llm_called: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     conversation: Mapped["Conversation"] = relationship(back_populates="ai_runs")

@@ -65,7 +65,7 @@ def test_missing_api_key_returns_a_clear_message(
 
     with pytest.raises(HTTPException) as error:
         dev_reply(
-            payload(("customer", "بكام البروتين؟")),
+            payload(("customer", "الشحن بكام؟")),
             session=session,
         )
 
@@ -80,6 +80,21 @@ def test_request_without_a_customer_message_is_rejected(
         dev_reply(payload(("ai", "أهلاً")), session=session)
 
     assert error.value.status_code == 422
+
+
+def test_funnel_reply_is_code_driven_and_returns_state(
+    session: Session,
+) -> None:
+    body = dev_reply(
+        payload(("customer", "عايز واي بروتين")),
+        session=session,
+    )
+
+    assert body["action"] == "reply"
+    assert body["llm_called"] is False
+    assert body["stage"] == "discover"
+    assert body["funnel_state"]["category_key"] == "whey_protein"
+    assert body["funnel_state"]["last_options"] == [{"kind": "budget"}]
 
 
 def test_pre_router_handoff_needs_no_api_key(session: Session) -> None:

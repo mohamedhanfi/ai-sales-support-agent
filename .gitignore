@@ -8,11 +8,13 @@ ai/evals/results/
 frontend/.env.local
 
 # Data layout (SID 12.1)
-# Data/source/ and Data/clean/ are committed: the repository is private and
-# the real catalog is the project's dataset. Only local working folders stay out.
-Data/archive/
-Data/work/
+# Real store data, identifiers and importer output live only under Data/private/
+# (untracked). Data/source/ and Data/clean/ are legacy paths and stay ignored.
 Data/private/
+Data/work/
+Data/source/
+Data/clean/
+Data/archive/
 
 # Local databases and backups
 database/storage/*

@@ -1,0 +1,377 @@
+"""Deterministic reply templates for the product funnel (SID 5.2).
+
+All funnel text is plain chat text: no Markdown, no tables, no internals.
+Prices come from the database; a missing price is never filled in.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from ai.contract import FunnelState, Language
+from database.search.products import (
+    BrandSummary,
+    CategorySummary,
+    ProductResult,
+    VariantDetails,
+    VariantResult,
+)
+
+BRAND_PAGE_SIZE = 8
+PRODUCT_PAGE_SIZE = 5
+PRICE_MISSING = {
+    "ar": "السعر غير متوفر",
+    "en": "price not available",
+}
+CATALOG_PHRASE = {
+    "ar": "موجود في الكتالوج",
+    "en": "listed in the catalog",
+}
+
+
+def format_price(
+    price: Decimal | float | None,
+    currency: str | None,
+    language: Language,
+) -> str:
+    if price is None:
+        return PRICE_MISSING[language]
+    amount = Decimal(str(price))
+    if amount == amount.to_integral_value():
+        rendered = f"{amount:,.0f}"
+    else:
+        rendered = f"{amount:,.2f}"
+    return f"{rendered} {currency or ''}".strip()
+
+
+def _count(language: Language, value: int, singular: str, plural: str) -> str:
+    return f"{value} {singular if value == 1 else plural}"
+
+
+def discover_question(
+    language: Language,
+    categories: tuple[CategorySummary, ...],
+) -> str:
+    if language == "en":
+        lines = ["What are you looking for? Pick a category:"]
+        lines.extend(
+            f"• {index}. {category.name} — {_count(language, category.product_count, 'product', 'products')}"
+            for index, category in enumerate(categories, start=1)
+        )
+        lines.append("Type the number or the category name.")
+        return "\n".join(lines)
+    lines = ["بتدور على إيه؟ اختار قسم:"]
+    lines.extend(
+        f"• {index}. {category.name_ar} — {_count(language, category.product_count, 'منتج', 'منتج')}"
+        for index, category in enumerate(categories, start=1)
+    )
+    lines.append("اكتب الرقم أو اسم القسم.")
+    return "\n".join(lines)
+
+
+def budget_question(language: Language, category_name: str) -> str:
+    if language == "en":
+        return (
+            f"Got it — {category_name}. What is your maximum budget? "
+            'Type a number, or "no limit".'
+        )
+    return (
+        f"تمام — {category_name}. ميزانيتك القصوى كام؟ "
+        'اكتب رقم، أو "مش مهم".'
+    )
+
+
+def brand_list(
+    language: Language,
+    category_name: str,
+    category_key: str,
+    brands: tuple[BrandSummary, ...],
+    *,
+    offset: int,
+    total: int,
+    budget: float | Decimal | None = None,
+) -> str:
+    if not brands:
+        if language == "en":
+            limit = (
+                f" under {format_price(budget, None, language)}"
+                if budget is not None
+                else ""
+            )
+            return (
+                f"No brands in {category_name}{limit}.\n"
+                'Type a higher number, or "start over".'
+            )
+        limit = (
+            f" في حدود {format_price(budget, None, language)}"
+            if budget is not None
+            else ""
+        )
+        return (
+            f"مفيش براند في {category_name}{limit}.\n"
+            'اكتب رقم أكبر، أو "من الأول".'
+        )
+
+    shown = brands[:BRAND_PAGE_SIZE]
+    if language == "en":
+        lines = [f"Brands with products in {category_name}:"]
+        lines.extend(
+            f"• {index}. {brand.brand_en or brand.brand} — "
+            f"{_count(language, brand.product_count, 'product', 'products')}"
+            for index, brand in enumerate(shown, start=1)
+        )
+        lines.append(
+            f"Showing {offset + 1}-{offset + len(shown)} of {total} brands."
+        )
+        if offset + len(shown) < total:
+            lines.append('Type "more" for the next brands, or pick a number.')
+        else:
+            lines.append("Pick a brand by number or name.")
+        return "\n".join(lines)
+
+    lines = [f"البراندات الموجودة في {category_name}:"]
+    lines.extend(
+        f"• {index}. {brand.brand} — "
+        f"{_count(language, brand.product_count, 'منتج', 'منتج')}"
+        for index, brand in enumerate(shown, start=1)
+    )
+    lines.append(f"بعرض {offset + 1}-{offset + len(shown)} من {total} براند.")
+    if offset + len(shown) < total:
+        lines.append('اكتب "المزيد" لباقي البراندات، أو اختار رقم.')
+    else:
+        lines.append("اختار براند بالرقم أو الاسم.")
+    return "\n".join(lines)
+
+
+def product_list(
+    language: Language,
+    brand_name: str,
+    products: tuple[ProductResult, ...],
+    *,
+    offset: int,
+    total: int,
+) -> str:
+    if language == "en":
+        lines = [f"Products from {brand_name}:"]
+        lines.extend(
+            f"• {index}. {product.name}"
+            for index, product in enumerate(products, start=1)
+        )
+        lines.append(
+            f"Showing {offset + 1}-{offset + len(products)} of {total} products."
+        )
+        if offset + len(products) < total:
+            lines.append('Type "more" for the next products, or pick a number.')
+        else:
+            lines.append("Pick a product by number or name.")
+        return "\n".join(lines)
+
+    lines = [f"منتجات {brand_name}:"]
+    lines.extend(
+        f"• {index}. {product.name}"
+        for index, product in enumerate(products, start=1)
+    )
+    lines.append(f"بعرض {offset + 1}-{offset + len(products)} من {total} منتج.")
+    if offset + len(products) < total:
+        lines.append('اكتب "المزيد" لباقي المنتجات، أو اختار رقم.')
+    else:
+        lines.append("اختار منتج بالرقم أو الاسم.")
+    return "\n".join(lines)
+
+
+def variant_list(
+    language: Language,
+    product: ProductResult,
+    variants: tuple[VariantResult, ...],
+    *,
+    budget: float | None,
+) -> str:
+    if not variants:
+        if language == "en":
+            suffix = (
+                f" under {format_price(budget, None, language)}"
+                if budget is not None
+                else ""
+            )
+            return (
+                f"{product.name} is {CATALOG_PHRASE['en']} but no size{suffix} "
+                "has a confirmed price.\n"
+                'Type "back" to choose another product.'
+            )
+        suffix = (
+            f" في حدود {format_price(budget, None, language)}"
+            if budget is not None
+            else ""
+        )
+        return (
+            f"{product.name} موجود في الكتالوج لكن مفيش مقاس{suffix} "
+            "بسعر مؤكد.\n"
+            'اكتب "رجوع" لاختيار منتج تاني.'
+        )
+
+    if language == "en":
+        lines = [f"Available options for {product.name}:"]
+        for index, variant in enumerate(variants, start=1):
+            size = variant.size_label or ("size not listed" if not variant.servings else f"{variant.servings} servings")
+            price = format_price(variant.price, variant.currency, language)
+            lines.append(f"• {index}. {product.name} — {size} — {price}")
+        lines.append("Pick an option by number, or ask for details.")
+        return "\n".join(lines)
+
+    lines = [f"المقاسات المتاحة من {product.name}:"]
+    for index, variant in enumerate(variants, start=1):
+        size = variant.size_label or (
+            f"{variant.servings} جرعة" if variant.servings else "المقاس غير مذكور"
+        )
+        price = format_price(variant.price, variant.currency, language)
+        lines.append(f"• {index}. {product.name} — {size} — {price}")
+    lines.append("اختار مقاس بالرقم، أو اطلب التفاصيل.")
+    return "\n".join(lines)
+
+
+_FIELD_LABELS = {
+    "ar": {
+        "size": "المقاس",
+        "servings": "عدد الجرعات",
+        "price": "السعر",
+        "flavors": "الطعم",
+        "description": "الوصف",
+        "specifications": "المواصفات",
+        "suitable_for": "مناسب لمين",
+        "warnings": "تحذيرات",
+        "ingredients": "المكونات",
+    },
+    "en": {
+        "size": "Size",
+        "servings": "Servings",
+        "price": "Price",
+        "flavors": "Flavor",
+        "description": "Description",
+        "specifications": "Specifications",
+        "suitable_for": "Suitable for",
+        "warnings": "Warnings",
+        "ingredients": "Ingredients",
+    },
+}
+
+DETAIL_FIELD_ORDER = (
+    "size",
+    "servings",
+    "price",
+    "flavors",
+    "description",
+    "specifications",
+    "suitable_for",
+    "warnings",
+    "ingredients",
+)
+
+
+def detail_values(
+    language: Language,
+    details: VariantDetails,
+) -> dict[str, str | None]:
+    variant = details.variant
+    values: dict[str, str | None] = {
+        "size": variant.size_label,
+        "servings": str(variant.servings) if variant.servings is not None else None,
+        "price": (
+            format_price(variant.price, variant.currency, language)
+            if variant.price is not None
+            else None
+        ),
+        "flavors": "، ".join(variant.flavors) if variant.flavors else None,
+        "description": details.description,
+        "specifications": details.specifications,
+        "suitable_for": details.suitable_for,
+        "warnings": details.warnings,
+        "ingredients": details.ingredients,
+    }
+    return {key: (value.strip() if value else None) for key, value in values.items()}
+
+
+def details_reply(
+    language: Language,
+    details: VariantDetails,
+    *,
+    requested: tuple[str, ...] = (),
+) -> str:
+    labels = _FIELD_LABELS[language]
+    values = detail_values(language, details)
+    fields = requested or DETAIL_FIELD_ORDER
+    lines: list[str] = []
+    if language == "en":
+        lines.append(f"Details for {details.product.name}:")
+    else:
+        lines.append(f"تفاصيل {details.product.name}:")
+
+    for field_name in fields:
+        value = values.get(field_name)
+        if value:
+            lines.append(f"• {labels[field_name]}: {value}")
+
+    if details.variant.product_url:
+        lines.append(
+            f"• {'Link' if language == 'en' else 'الرابط'}: "
+            f"{details.variant.product_url}"
+        )
+
+    if language == "en":
+        lines.append(
+            'Want another size? Type "back" for the sizes, or "start over".'
+        )
+    else:
+        lines.append(
+            'تحب مقاس تاني؟ اكتب "رجوع" للمقاسات، أو "من الأول".'
+        )
+    return "\n".join(lines)
+
+
+def not_found(language: Language, kind: str) -> str:
+    labels = {
+        "ar": {
+            "brand": "مفيش براند بالاسم ده في القسم. اختار رقم من القائمة.",
+            "product": "مفيش منتج بالاسم ده. اختار رقم من القائمة.",
+            "variant": "مفيش مقاس بالاسم ده. اختار رقم من القائمة.",
+            "category": "مفيش قسم بالاسم ده. اختار رقم من القائمة.",
+        },
+        "en": {
+            "brand": "No brand with that name here. Pick a number from the list.",
+            "product": "No product with that name here. Pick a number from the list.",
+            "variant": "No option with that name here. Pick a number from the list.",
+            "category": "No category with that name. Pick a number from the list.",
+        },
+    }
+    return labels[language][kind]
+
+
+def start_over(language: Language) -> str:
+    if language == "en":
+        return "Okay, starting over. What are you looking for?"
+    return "تمام، هنبدأ من الأول. بتدور على إيه؟"
+
+
+def reset_for_language(language: Language, state: FunnelState) -> str:
+    if language == "en":
+        return 'Type "start over" to search for something else.'
+    return 'اكتب "من الأول" لو عايز تدور على حاجة تانية.'
+
+
+__all__ = [
+    "BRAND_PAGE_SIZE",
+    "CATALOG_PHRASE",
+    "DETAIL_FIELD_ORDER",
+    "PRODUCT_PAGE_SIZE",
+    "PRICE_MISSING",
+    "brand_list",
+    "budget_question",
+    "detail_values",
+    "details_reply",
+    "discover_question",
+    "format_price",
+    "not_found",
+    "product_list",
+    "reset_for_language",
+    "start_over",
+    "variant_list",
+]

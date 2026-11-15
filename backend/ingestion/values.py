@@ -26,8 +26,15 @@ PLACEHOLDER_VALUES = frozenset(
     }
 )
 
-# Long form used by the curated sheet for every missing ingredients cell.
-PLACEHOLDER_PREFIXES = ("غير متوفر المتجر لا ينشر",)
+# A value that starts with one of these is a placeholder too ("غير متوفر
+# (المتجر لا ينشر ...)"). "-" and "N/A" are handled explicitly.
+PLACEHOLDER_PREFIXES = (
+    "غير متوفر",
+    "غير محدد",
+    "لا ينطبق",
+    "n a",
+    "n/a",
+)
 
 # Marketing collections that must not become a product category.
 CATEGORY_SKIP_TITLES = frozenset(
@@ -51,8 +58,10 @@ def is_placeholder(value: object) -> bool:
     text = value.strip()
     if not text:
         return True
+    if text in {"-", "—", "–"}:
+        return True
     normalized = normalize(text)
-    if normalized in PLACEHOLDER_VALUES:
+    if not normalized or normalized in PLACEHOLDER_VALUES:
         return True
     return any(normalized.startswith(prefix) for prefix in PLACEHOLDER_PREFIXES)
 

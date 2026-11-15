@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 import pytest
 
 from ai.config import AISettings
-from ai.contract import GenerateReplyResult
+from ai.contract import FunnelState, GenerateReplyResult
 from backend.conversations.delivery import (
     fail_interrupted_queued_messages,
     stored_message_status,
@@ -98,6 +98,68 @@ def test_reply_is_saved_with_run_and_job_completed(session: Session) -> None:
 
     job = session.execute(select(AiJob)).scalar_one()
     assert job.status == "completed"
+
+
+def test_funnel_state_round_trips_and_run_records_stage(session: Session) -> None:
+    conversation, _ = setup_conversation(session)
+    conversation.funnel_state = {
+        "stage": "category",
+        "category_key": "whey_protein",
+        "brand_offset": 8,
+        "last_options": [{"index": 1, "kind": "brand", "key": "demolab"}],
+    }
+    session.commit()
+    batch = take_next_job(session)
+    seen: dict[str, FunnelState] = {}
+
+    def generate(request, **kwargs):
+        seen["state"] = request.funnel_state
+        return GenerateReplyResult(
+            action="reply",
+            text="منتجات DemoLab:",
+            language="ar",
+            stage="brand",
+            llm_called=False,
+            funnel_state=FunnelState(
+                stage="brand",
+                category_key="whey_protein",
+                brand_key="demolab",
+            ),
+        )
+
+    process_batch(session, batch, generate=generate, settings=settings())
+
+    assert seen["state"] is not None
+    assert seen["state"].stage == "category"
+    assert seen["state"].brand_offset == 8
+
+    session.refresh(conversation)
+    assert conversation.funnel_state is not None
+    assert conversation.funnel_state["stage"] == "brand"
+    assert conversation.funnel_state["brand_key"] == "demolab"
+
+    run = session.execute(select(AiRun)).scalar_one()
+    assert run.stage == "brand"
+    assert run.llm_called is False
+
+
+def test_unreadable_funnel_state_falls_back_to_a_fresh_state(
+    session: Session,
+) -> None:
+    conversation, _ = setup_conversation(session)
+    conversation.funnel_state = {"stage": "not-a-stage"}
+    session.commit()
+    batch = take_next_job(session)
+    seen: dict[str, FunnelState] = {}
+
+    def generate(request, **kwargs):
+        seen["state"] = request.funnel_state
+        return reply()
+
+    process_batch(session, batch, generate=generate, settings=settings())
+
+    assert seen["state"] is not None
+    assert seen["state"].stage == "discover"
 
 
 def test_handoff_updates_state_and_priority(session: Session) -> None:

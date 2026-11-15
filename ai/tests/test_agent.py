@@ -16,21 +16,31 @@ from ai.agent import (
     default_limiter,
 )
 from ai.config import AISettings
-from database.models import Product
+from database.models import Product, ProductVariant
 from database.search.normalize import normalize
 
 
 def make_product(session: Session) -> Product:
     product = Product(
+        external_product_key="brand-a:whey",
         name="واي بروتين",
         name_norm=normalize("واي بروتين"),
         brand="Brand A",
+        brand_key="brand_a",
         brand_norm=normalize("Brand A"),
-        category="بروتين",
-        category_norm=normalize("بروتين"),
-        price=Decimal("1500"),
-        currency="EGP",
-        product_url="https://example.com/p1",
+        category_key="whey_protein",
+        category_norm=normalize("whey protein"),
+        subtypes=["whey"],
+        variants=[
+            ProductVariant(
+                external_variant_key="v1",
+                size_label="2 kg",
+                price=Decimal("1500"),
+                currency="EGP",
+                flavors=[],
+                product_url="https://example.com/p1",
+            )
+        ],
         is_active=True,
     )
     session.add(product)
@@ -103,7 +113,7 @@ def test_runner_executes_tool_then_returns_text(session: Session) -> None:
     make_product(session)
     calls = iter(
         [
-            tool_response("search_products", {"keywords": "واي"}),
+            tool_response("find_products", {"query": "واي"}),
             text_response("سعره 1500 جنيه"),
         ]
     )
@@ -116,7 +126,7 @@ def test_runner_executes_tool_then_returns_text(session: Session) -> None:
     run = runner_with(handler).run([{"role": "user", "content": "بكام؟"}], session)
 
     assert run.text == "سعره 1500 جنيه"
-    assert run.tool_calls[0].tool == "search_products"
+    assert run.tool_calls[0].tool == "find_products"
     assert run.prices[0].amount == Decimal("1500")
     assert run.prompt_tokens == 17
     assert run.completion_tokens == 8
@@ -211,7 +221,7 @@ def test_runner_reports_invalid_json_arguments_to_the_model(
 ) -> None:
     calls = iter(
         [
-            raw_tool_response("search_products", "{not valid json"),
+            raw_tool_response("find_products", "{not valid json"),
             text_response("جرب تاني."),
         ]
     )
@@ -230,7 +240,7 @@ def test_runner_reports_ill_typed_arguments_to_the_model(
 ) -> None:
     calls = iter(
         [
-            tool_response("compare_products", {"product_ids": ["a", "b"]}),
+            tool_response("compare_variants", {"variant_ids": ["a", "b"]}),
             text_response("مش قادر أقارن."),
         ]
     )
@@ -246,7 +256,7 @@ def test_runner_reports_ill_typed_arguments_to_the_model(
 
 def test_runner_stops_at_max_tool_rounds(session: Session) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return response(tool_response("search_products", {"keywords": "واي"}))
+        return response(tool_response("find_products", {"query": "واي"}))
 
     with pytest.raises(AgentError) as error:
         runner_with(handler, max_tool_rounds=2).run(
@@ -264,7 +274,7 @@ def test_runner_logs_every_tool_call(
     make_product(session)
     calls = iter(
         [
-            tool_response("search_products", {"keywords": "واي"}),
+            tool_response("find_products", {"query": "واي"}),
             text_response("سعره 1500 جنيه"),
         ]
     )
@@ -279,14 +289,14 @@ def test_runner_logs_every_tool_call(
         record for record in caplog.records if "tool_call" in record.getMessage()
     )
     message = record.getMessage()
-    assert "name=search_products" in message
+    assert "name=find_products" in message
     assert "source=" in message
     assert "duration_ms=" in message
 
 
 def test_runner_daily_cap_blocks_second_call(session: Session) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return response(tool_response("search_products", {"keywords": "واي"}))
+        return response(tool_response("find_products", {"query": "واي"}))
 
     with pytest.raises(DailyCapReached):
         runner_with(handler, max_calls=1).run(
@@ -330,3 +340,4 @@ def test_build_runner_uses_configured_tool_rounds() -> None:
         )
     )
     assert runner.remaining_calls == 10
+

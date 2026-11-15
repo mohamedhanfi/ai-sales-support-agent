@@ -73,6 +73,21 @@ def test_price_swap_is_blocked() -> None:
     assert decision.blocked_reason == "price_not_grounded"
 
 
+def test_bullet_index_is_not_a_price_of_the_previous_line() -> None:
+    text = (
+        "المقاسات المتاحة:\n"
+        "• 1. واي — 30 جرعة — 1,490 EGP\n"
+        "• 2. واي — 71 جرعة — 2,790 EGP"
+    )
+
+    prices = extract_prices(text)
+
+    assert {price.amount for price in prices} == {
+        Decimal("1490"),
+        Decimal("2790"),
+    }
+
+
 def test_quantities_and_weights_are_ignored() -> None:
     text = "الجرعة 2 سكوب مع 500 مل ماء، والعبوة 2 كجم."
     assert extract_prices(text) == []

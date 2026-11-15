@@ -9,12 +9,29 @@ from database.models import Faq, Product, ProductVariant, StorePolicy, User
 
 def _product(**overrides) -> Product:
     values = {
+        "external_product_key": "demo:demo",
         "name": "Demo",
-        "currency": "EGP",
+        "brand": "DemoLab",
+        "brand_key": "demolab",
+        "category_key": "whey_protein",
         "name_norm": "demo",
+        "subtypes": ["whey"],
     }
     values.update(overrides)
     return Product(**values)
+
+
+def _variant(product: Product, **overrides) -> ProductVariant:
+    values = {
+        "external_variant_key": "v1",
+        "currency": "EGP",
+        "size_label": "1 kg",
+        "flavors": [],
+    }
+    values.update(overrides)
+    variant = ProductVariant(**values)
+    product.variants.append(variant)
+    return variant
 
 
 def test_user_role_is_constrained(session: Session) -> None:
@@ -30,61 +47,66 @@ def test_user_role_is_constrained(session: Session) -> None:
         session.commit()
 
 
-def test_price_cannot_be_negative(session: Session) -> None:
-    session.add(_product(price=Decimal("-1.00")))
-    with pytest.raises(IntegrityError):
-        session.commit()
-
-
-def test_price_range_order_is_enforced(session: Session) -> None:
-    session.add(
-        _product(
-            price_min=Decimal("200.00"),
-            price_max=Decimal("100.00"),
-        )
-    )
+def test_variant_price_cannot_be_negative(session: Session) -> None:
+    product = _product()
+    _variant(product, price=Decimal("-1.00"))
+    session.add(product)
     with pytest.raises(IntegrityError):
         session.commit()
 
 
 def test_external_product_key_is_unique(session: Session) -> None:
-    session.add(_product(external_product_key="abc"))
+    session.add(_product())
     session.commit()
-    session.add(_product(name="Other", name_norm="other", external_product_key="abc"))
+    session.add(_product(name="Other", name_norm="other"))
+    with pytest.raises(IntegrityError):
+        session.commit()
+
+
+def test_external_variant_key_is_unique(session: Session) -> None:
+    first = _product()
+    _variant(first, external_variant_key="shared")
+    session.add(first)
+    session.commit()
+
+    second = _product(
+        external_product_key="other:other", name="Other", name_norm="other"
+    )
+    _variant(second, external_variant_key="shared")
+    session.add(second)
     with pytest.raises(IntegrityError):
         session.commit()
 
 
 def test_money_round_trips_as_decimal(session: Session) -> None:
-    product = _product(
-        price=Decimal("1390.00"),
-        raw_price=Decimal("0.00"),
-        price_min=Decimal("125.00"),
-        price_max=Decimal("140.00"),
-    )
+    product = _product()
+    variant = _variant(product, price=Decimal("1390.00"))
+    session.add(product)
+    session.commit()
+    variant_id = variant.id
+    session.expire_all()
+
+    stored = session.get(ProductVariant, variant_id)
+    assert stored is not None
+    assert stored.price == Decimal("1390.00")
+    assert isinstance(stored.price, Decimal)
+
+
+def test_subtypes_and_flavors_round_trip_as_json(session: Session) -> None:
+    product = _product(subtypes=["isolate", "whey"])
+    _variant(product, flavors=["شوكليت", "فراولة"])
     session.add(product)
     session.commit()
     session.expire_all()
 
-    stored = session.get(Product, product.id)
-    assert stored is not None
-    assert stored.price == Decimal("1390.00")
-    assert stored.raw_price == Decimal("0.00")
-    assert stored.price_min == Decimal("125.00")
-    assert stored.price_max == Decimal("140.00")
-    assert isinstance(stored.price, Decimal)
+    stored = session.query(Product).one()
+    assert stored.subtypes == ["isolate", "whey"]
+    assert stored.variants[0].flavors == ["شوكليت", "فراولة"]
 
 
 def test_deleting_product_cascades_to_variants(session: Session) -> None:
     product = _product()
-    product.variants.append(
-        ProductVariant(
-            option_name="Size",
-            option_value="1kg",
-            price=Decimal("100.00"),
-            currency="EGP",
-        )
-    )
+    _variant(product, price=Decimal("100.00"))
     session.add(product)
     session.commit()
 

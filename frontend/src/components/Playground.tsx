@@ -4,7 +4,13 @@ import { useState } from "react";
 
 import { MessageText } from "@/components/MessageText";
 import { SendIcon } from "@/components/icons";
-import { devReply, type DevReply, type DevSender } from "@/lib/api";
+import {
+  devReply,
+  type DevReply,
+  type DevSender,
+  type FunnelStage,
+  type FunnelState,
+} from "@/lib/api";
 
 type ChatEntry = {
   id: string;
@@ -41,6 +47,14 @@ const ACTIONS: Record<string, string> = {
   handoff: "تحويل",
 };
 
+const STAGES: Record<FunnelStage, string> = {
+  discover: "استكشاف",
+  category: "اختيار براند",
+  brand: "اختيار منتج",
+  product: "اختيار مقاس",
+  details: "تفاصيل",
+};
+
 function label(value: string | null | undefined): string {
   if (!value) {
     return "—";
@@ -67,6 +81,7 @@ function DetailRow({ name, value }: { name: string; value: string }) {
 function ReplyDetails({ reply }: { reply: DevReply }) {
   const [open, setOpen] = useState(false);
   const [raw, setRaw] = useState(false);
+  const [funnel, setFunnel] = useState(false);
 
   return (
     <div className="mt-2 border-t border-line pt-2">
@@ -84,6 +99,12 @@ function ReplyDetails({ reply }: { reply: DevReply }) {
           {reply.handoff_reason
             ? ` — ${LABELS[reply.handoff_reason] ?? reply.handoff_reason}`
             : ""}
+        </span>
+        <span className="rounded-full bg-bg px-2 py-0.5 text-[10px] text-muted">
+          {STAGES[reply.stage] ?? reply.stage}
+        </span>
+        <span className="rounded-full bg-bg px-2 py-0.5 text-[10px] text-muted">
+          {reply.llm_called ? "موديل" : "مسار أكواد"}
         </span>
       </div>
 
@@ -110,6 +131,18 @@ function ReplyDetails({ reply }: { reply: DevReply }) {
               <DetailRow name="نوع الخطأ" value={label(reply.error_kind)} />
             ) : null}
             <DetailRow name="اللغة" value={reply.language} />
+            <DetailRow
+              name="المرحلة"
+              value={
+                STAGES[reply.stage]
+                  ? `${STAGES[reply.stage]} (${reply.stage})`
+                  : reply.stage
+              }
+            />
+            <DetailRow
+              name="استدعاء الموديل"
+              value={reply.llm_called ? "نعم" : "لا — مسار الأكواد"}
+            />
             <DetailRow name="الموديل" value={reply.model ?? "—"} />
             <DetailRow
               name="الزمن"
@@ -151,7 +184,7 @@ function ReplyDetails({ reply }: { reply: DevReply }) {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setRaw((current) => !current)}
@@ -160,6 +193,14 @@ function ReplyDetails({ reply }: { reply: DevReply }) {
             >
               {raw ? "إخفاء JSON" : "JSON خام"}
             </button>
+            <button
+              type="button"
+              onClick={() => setFunnel((current) => !current)}
+              aria-expanded={funnel}
+              className="rounded-full border border-line px-2.5 py-0.5 text-[11px] text-muted hover:bg-surface"
+            >
+              {funnel ? "إخفاء حالة الـ Funnel" : "حالة الـ Funnel"}
+            </button>
           </div>
           {raw ? (
             <pre
@@ -167,6 +208,14 @@ function ReplyDetails({ reply }: { reply: DevReply }) {
               className="max-h-64 overflow-auto rounded-md bg-surface p-2 text-[10px]"
             >
               {JSON.stringify(reply, null, 2)}
+            </pre>
+          ) : null}
+          {funnel ? (
+            <pre
+              dir="ltr"
+              className="max-h-64 overflow-auto rounded-md bg-surface p-2 text-[10px]"
+            >
+              {JSON.stringify(reply.funnel_state, null, 2)}
             </pre>
           ) : null}
 
@@ -186,6 +235,7 @@ export function Playground() {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [funnelState, setFunnelState] = useState<FunnelState | null>(null);
 
   const send = async () => {
     const text = draft.trim();
@@ -207,7 +257,9 @@ export function Playground() {
     try {
       const reply = await devReply(
         history.map((entry) => ({ sender: entry.sender, text: entry.text })),
+        funnelState,
       );
+      setFunnelState(reply.funnel_state);
       setEntries((current) => [
         ...current,
         {
@@ -232,6 +284,7 @@ export function Playground() {
     setEntries([]);
     setDraft("");
     setError(null);
+    setFunnelState(null);
   };
 
   return (

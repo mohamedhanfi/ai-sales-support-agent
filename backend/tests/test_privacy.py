@@ -1,10 +1,11 @@
 """Privacy and secrets policy checks (SID 12.6).
 
-The repository is private and the real catalog is a committed dataset, so the
-old store-identifier scan is retired. What remains is a secrets policy:
+The repository is private, but the real catalog and store identity live only in
+the untracked ``Data/private/`` folder. What remains is a secrets policy:
 
 * no ``.env`` file, database, or local working folder is tracked;
-* ``Data/source/`` and ``Data/clean/`` are intentionally committed;
+* ``Data/private/``, ``Data/work/`` and the legacy ``Data/source/`` /
+  ``Data/clean/`` paths stay ignored;
 * ``backend.scripts.scan_secrets`` finds no credentials in tracked files.
 """
 
@@ -52,9 +53,9 @@ def _is_ignored(path: str) -> bool:
     return result.returncode == 0
 
 
-def test_source_and_clean_are_committed_paths() -> None:
-    assert not _is_ignored("Data/source/products.json")
-    assert not _is_ignored("Data/clean/products_clean.json")
+def test_real_data_paths_are_ignored() -> None:
+    assert _is_ignored("Data/source/products.json")
+    assert _is_ignored("Data/clean/products_clean.json")
     assert _is_ignored("Data/private/anything.json")
     assert _is_ignored("Data/work/anything.json")
     assert _is_ignored("Data/archive/anything.json")

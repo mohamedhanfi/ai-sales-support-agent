@@ -7,8 +7,8 @@ The worker is the only place that turns an AI result into stored state:
 3. call ``generate_reply`` off the request path;
 4. re-read the conversation state in one transaction;
 5. discard the reply if the state is no longer ``AI_HANDLING``;
-6. otherwise save the AI message, write ``ai_runs``, apply handoff, and mark
-   the jobs completed.
+6. otherwise save the AI message, the funnel state, write ``ai_runs`` (with
+   ``stage`` and ``llm_called``), apply handoff, and mark the jobs completed.
 
 The channel send step is Phase 5/6. Website replies are ``sent`` as soon as
 they are saved (the widget polls the database); WhatsApp replies stay
@@ -31,6 +31,7 @@ from ai.config import AISettings, ai_settings
 from ai.contract import (
     ActiveFaq,
     ActivePolicy,
+    FunnelState,
     GenerateReplyRequest,
     GenerateReplyResult,
     Message as AIMessage,
@@ -53,6 +54,17 @@ class WorkerOutcome:
     status: str
     reply_saved: bool
     handoff_reason: str | None = None
+
+
+def _stored_funnel_state(conversation: Conversation) -> FunnelState:
+    """Read the saved funnel state, ignoring anything unreadable."""
+
+    if not conversation.funnel_state:
+        return FunnelState()
+    try:
+        return FunnelState.model_validate(conversation.funnel_state)
+    except ValueError:
+        return FunnelState()
 
 
 def _history(
@@ -137,6 +149,8 @@ def _write_run(
         latency_ms=result.latency_ms,
         prompt_tokens=result.prompt_tokens,
         completion_tokens=result.completion_tokens,
+        stage=result.stage,
+        llm_called=result.llm_called,
     )
     session.add(run)
     return run
@@ -167,6 +181,7 @@ def process_batch(
         faqs=faqs,
         channel=conversation.channel,
         conversation_id=conversation.id,
+        funnel_state=_stored_funnel_state(conversation),
     )
 
     result = generate(
@@ -204,6 +219,7 @@ def process_batch(
         )
 
     status = _run_status(result)
+    current.funnel_state = result.funnel_state.model_dump()
 
     if result.text:
         session.add(

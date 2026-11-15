@@ -1,4 +1,4 @@
-"""Seed the database from the committed real source files.
+"""Seed the database from the private real source files.
 
 Usage (from the repository root)::
 
@@ -7,8 +7,8 @@ Usage (from the repository root)::
 
 By default the script rebuilds the catalog: it removes existing products and
 variants, imports the approved ``Main Products`` workbook, refreshes the clean
-catalog files, and imports the policies and FAQs from ``Data/source``. It never
-loads synthetic demo data; fixtures live under the test folders only.
+catalog files, and imports the policies and FAQs from ``Data/private/source``.
+The real data is untracked; fixtures live under the test folders only.
 """
 
 from __future__ import annotations
@@ -29,17 +29,17 @@ from backend.ingestion.product_importer import (
 )
 from database.session import session_scope
 
-DEFAULT_SOURCE = Path("Data/source/ZeroFat_Main_Products.xlsx")
-DEFAULT_POLICIES = Path("Data/source/policies.json")
-DEFAULT_FAQS = Path("Data/source/faqs.json")
-DEFAULT_CLEAN_JSON = Path("Data/clean/products_clean.json")
-DEFAULT_CLEANING_REPORT = Path("Data/clean/cleaning_report.md")
+DEFAULT_SOURCE = Path("Data/private/source/main_products.xlsx")
+DEFAULT_POLICIES = Path("Data/private/source/policies.json")
+DEFAULT_FAQS = Path("Data/private/source/faqs.json")
+DEFAULT_CLEAN_JSON = Path("Data/private/clean/products_clean.json")
+DEFAULT_CLEANING_REPORT = Path("Data/private/clean/cleaning_report.md")
 DEFAULT_REPORT_DIR = Path("Data/work/reports")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Seed products and knowledge from Data/source."
+        description="Seed products and knowledge from Data/private/source."
     )
     parser.add_argument("--source", default=str(DEFAULT_SOURCE))
     parser.add_argument("--policies", default=str(DEFAULT_POLICIES))

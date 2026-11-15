@@ -15,6 +15,23 @@ Channel = Literal["website", "whatsapp"]
 Language = Literal["ar", "en"]
 Action = Literal["reply", "handoff"]
 MessageType = Literal["text", "unsupported"]
+FunnelStage = Literal["discover", "category", "brand", "product", "details"]
+
+
+class FunnelState(BaseModel):
+    """Code-driven product funnel state saved per conversation (SID 12.3)."""
+
+    stage: FunnelStage = "discover"
+    category_key: str | None = None
+    subtype: str | None = None
+    brand_key: str | None = None
+    product_id: int | None = None
+    variant_id: int | None = None
+    goal: str | None = None
+    budget_max: float | None = None
+    brand_offset: int = 0
+    product_offset: int = 0
+    last_options: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class Message(BaseModel):
@@ -51,6 +68,7 @@ class GenerateReplyRequest(BaseModel):
     conversation_id: int | None = Field(
         default=None, description="For logging only; not used by the agent."
     )
+    funnel_state: FunnelState | None = None
 
 
 class ToolCall(BaseModel):
@@ -75,6 +93,9 @@ class GenerateReplyResult(BaseModel):
     latency_ms: int | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    stage: FunnelStage = "discover"
+    llm_called: bool = False
+    funnel_state: FunnelState = Field(default_factory=FunnelState)
 
 
 __all__ = [
@@ -82,6 +103,8 @@ __all__ = [
     "ActiveFaq",
     "ActivePolicy",
     "Channel",
+    "FunnelStage",
+    "FunnelState",
     "GenerateReplyRequest",
     "GenerateReplyResult",
     "Language",

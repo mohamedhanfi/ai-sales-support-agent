@@ -15,15 +15,14 @@ from database.session import (
 
 
 def _product() -> Product:
-    amount = Decimal("10.00")
     return Product(
+        external_product_key="demo:demo",
         name="Demo",
-        currency="EGP",
-        price=amount,
-        raw_price=amount,
-        price_min=amount,
-        price_max=amount,
+        brand="DemoLab",
+        brand_key="demolab",
+        category_key="whey_protein",
         name_norm="demo",
+        subtypes=["whey"],
     )
 
 
@@ -78,10 +77,11 @@ def test_foreign_keys_are_enforced(engine) -> None:
         session.add(
             ProductVariant(
                 product_id=999999,
-                option_name="Size",
-                option_value="1kg",
+                external_variant_key="v1",
+                size_label="1 kg",
                 price=Decimal("10.00"),
                 currency="EGP",
+                flavors=[],
             )
         )
         with pytest.raises(IntegrityError):

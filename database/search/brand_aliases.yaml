@@ -1,0 +1,151 @@
+# Brand aliases and canonical display names (SID 6.3 / 6.4).
+#
+# The workbook writes brands as `Arabic (English)`. This file only merges
+# spelling variants (including variants found inside product names) and fixes
+# the canonical display labels. Unknown brands are still imported from their
+# parsed `Arabic (English)` form; nothing is guessed.
+#
+# Store-owned brands are intentionally absent: the repository tracks no store
+# identifier outside Data/private/.
+
+brands:
+  - key: organic_nation
+    brand: اورجانيك نيشن
+    brand_en: Organic Nation
+    aliases: [اورجانيك نيشن, اورجانيك نيشين, أورجانيك نيشن, organic nation]
+  - key: muscle_seed
+    brand: ماسل سيد
+    brand_en: Muscle Seed
+    aliases: [ماسل سيد, ماصل سيد, ماسل سيد, muscle seed]
+  - key: red_rex
+    brand: ريد ريكس
+    brand_en: Red Rex
+    aliases: [ريد ريكس, ريدريكس, red rex]
+  - key: muscle_add
+    brand: ماسل ادد
+    brand_en: Muscle Add
+    aliases: [ماسل ادد, ماسل أد, ماسلاد, ماسيل ادد, ماصل ادد, muscle add, muscleadd]
+  - key: tractor
+    brand: تراكتور
+    brand_en: Tractor
+    aliases: [تراكتور, tractor]
+  - key: novogen
+    brand: نوفوجين
+    brand_en: Novogen
+    aliases: [نوفوجين, novogen]
+  - key: azgard
+    brand: أزجارد
+    brand_en: Azgard
+    aliases: [أزجارد, ازجارد, azgard]
+  - key: strong_muscle
+    brand: سترونج ماسل
+    brand_en: Strong Muscle
+    aliases: [سترونج ماسل, استرونج ماسل, strong muscle]
+  - key: skeleton_nutrition
+    brand: سكيلتون نيوتريشن
+    brand_en: Skeleton Nutrition
+    aliases: [سكيلتون نيوتريشن, اسكلتون, skeleton nutrition]
+  - key: marvelous_nutrition
+    brand: مارفيلوس نيوتريشن
+    brand_en: Marvelous Nutrition
+    aliases: [مارفيلوس نيوتريشن, marvelous nutrition]
+  - key: crea_x
+    brand: كريا إكس
+    brand_en: Crea-X
+    aliases: [كريا إكس, كريا اكس, crea-x, crea x]
+  - key: optimum_nutrition
+    brand: اوبتيموم نيوترشن
+    brand_en: Optimum Nutrition
+    aliases: [اوبتيموم نيوترشن, optimum nutrition]
+  - key: nutrex
+    brand: نيوتركس
+    brand_en: Nutrex
+    aliases: [نيوتركس, nutrex]
+  - key: vertex
+    brand: فرتكس
+    brand_en: Vertex
+    aliases: [فرتكس, vertex]
+  - key: crea_power
+    brand: كريا باور
+    brand_en: Crea Power
+    aliases: [كريا باور, crea power]
+  - key: yava_labs
+    brand: يافا لابس
+    brand_en: Yava Labs
+    aliases: [يافا لابس, yava labs]
+  - key: asn
+    brand: إيه إس إن
+    brand_en: ASN
+    aliases: [إيه إس إن, ايه اس ان, asn]
+  - key: challenger_nutrition
+    brand: تشالنجر نيوترشن
+    brand_en: Challenger Nutrition
+    aliases: [تشالنجر نيوترشن, شالنجر, شالينجر, challenger nutrition]
+  - key: dy_nutrition
+    brand: دوريان
+    brand_en: DY Nutrition
+    aliases: [دوريان, دي واي, ديواي, dy nutrition]
+  - key: wellness
+    brand: ويلنس
+    brand_en: Wellness
+    aliases: [ويلنس, wellness]
+  - key: nexus
+    brand: نيكسس
+    brand_en: Nexus
+    aliases: [نيكسس, nexus]
+  - key: naturesta
+    brand: نيتشرستا
+    brand_en: Naturesta
+    aliases: [نيتشرستا, naturesta]
+  - key: muscletech
+    brand: ماسل تك
+    brand_en: MuscleTech
+    aliases: [ماسل تك, muscletech]
+  - key: dymatize
+    brand: دايماتيز
+    brand_en: Dymatize
+    aliases: [دايماتيز, dymatize]
+  - key: intra_pro
+    brand: انترا برو
+    brand_en: Intra Pro
+    aliases: [انترا برو, intra pro]
+  - key: one_row
+    brand: وان رو
+    brand_en: One Row
+    aliases: [وان رو, one row]
+  - key: platinum
+    brand: بلاتنيوم
+    brand_en: Platinum
+    aliases: [بلاتنيوم, platinum]
+  - key: rule_one
+    brand: رول وان
+    brand_en: Rule One
+    aliases: [رول وان, rule one]
+  - key: hydroxycut
+    brand: هيدروكس كات
+    brand_en: Hydroxycut
+    aliases: [هيدروكس كات, hydroxycut]
+  - key: mass_maker
+    brand: ماس ميكر
+    brand_en: Mass Maker
+    aliases: [ماس ميكر, mass maker]
+  - key: applied_nutrition
+    brand: إيه بي إي
+    brand_en: Applied Nutrition
+    aliases: [إيه بي إي, ايه بي اي, applied nutrition]
+  - key: abu_auf
+    brand: أبو عوف
+    brand_en: Abu Auf
+    aliases: [أبو عوف, ابو عوف, abu auf]
+  - key: bobs_bake
+    brand: بوبس بيك
+    brand_en: Bob's Bake
+    aliases: [بوبس بيك, bobs bake, bob's bake]
+  - key: dozova
+    brand: دوزوفا
+    brand_en: Dozova
+    aliases: [دوزوفا, dozova]
+  - key: keep_going
+    brand: كيب جوينج
+    brand_en: Keep Going
+    aliases: [كيب جوينج, keep going]

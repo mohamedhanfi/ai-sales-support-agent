@@ -1,0 +1,79 @@
+# Product categories (SID 6.4).
+#
+# `key` is the stable English slug stored in products.category_key. `name` and
+# `name_ar` are display labels. `aliases` are search-only terms and must not
+# contain a store identifier.
+
+categories:
+  - key: whey_protein
+    name: Whey Protein
+    name_ar: منتجات واي بروتين
+    aliases: [واي, واي بروتين, بروتين, whey, protein, whey protein]
+  - key: creatine
+    name: Creatine
+    name_ar: منتجات الكرياتين
+    aliases: [كرياتين, كراتين, creatine]
+  - key: mass_gainer
+    name: Mass Gainer
+    name_ar: منتجات الماس جينر
+    aliases: [ماس جينر, ماس, جينر, ضخامة, mass gainer, gainer]
+  - key: amino_acids
+    name: Amino Acids
+    name_ar: منتجات الأحماض الأمينية
+    aliases: [امينو, أحماض أمينية, eaa, bcaa, amino, amino acids]
+  - key: pre_workout_energy
+    name: Pre-Workout & Energy
+    name_ar: منتجات محفزات الطاقة
+    aliases: [بري ورك اوت, محفز طاقة, طاقة, pre workout, pre-workout, energy]
+  - key: vitamins_minerals
+    name: Vitamins & Minerals
+    name_ar: منتجات الفيتامينات والمعادن
+    aliases: [فيتامين, فيتامينات, معادن, vitamins, minerals]
+  - key: carbohydrates
+    name: Carbohydrates
+    name_ar: منتجات الكارب
+    aliases: [كارب, كربوهيدرات, carbs, carbohydrates]
+  - key: fat_burners
+    name: Fat Burners
+    name_ar: حوارق الدهون
+    aliases: [حارق دهون, حوارق الدهون, تنشيف, fat burner, fat burners, cutting]
+  - key: snacks
+    name: Snacks
+    name_ar: سناكس
+    aliases: [سناك, سناكس, وجبات خفيفة, snack, snacks]
+  - key: sports_accessories
+    name: Sports Accessories
+    name_ar: أكسسوارات رياضية
+    aliases: [اكسسوارات, أدوات رياضية, شيكر, حبل, accessories, shaker]
+
+# Goal -> category map used by the discovery stage. A goal may map to more
+# than one category; the first entry is the default.
+goals:
+  - key: bulking
+    labels_ar: [تضخيم, ضخامة, زيادة وزن]
+    labels_en: [bulking, bulk, gain weight]
+    categories: [mass_gainer, whey_protein]
+  - key: muscle
+    labels_ar: [بناء عضلات, عضل, تضخيم عضلي]
+    labels_en: [muscle, build muscle]
+    categories: [whey_protein, creatine]
+  - key: cutting
+    labels_ar: [تنشيف, تخسيس, حرق دهون]
+    labels_en: [cutting, fat loss, lose fat]
+    categories: [fat_burners, whey_protein]
+  - key: energy
+    labels_ar: [طاقة, طاقة قبل التمرين, نشاط]
+    labels_en: [energy, pre workout, pre-workout]
+    categories: [pre_workout_energy]
+  - key: vitamins
+    labels_ar: [فيتامينات, معادن, صحة]
+    labels_en: [vitamins, minerals, health]
+    categories: [vitamins_minerals]
+  - key: snacks
+    labels_ar: [سناكس, وجبات خفيفة, سناك]
+    labels_en: [snacks, snack]
+    categories: [snacks]
+  - key: accessories
+    labels_ar: [اكسسوارات, أدوات, شيكر]
+    labels_en: [accessories, gear, shaker]
+    categories: [sports_accessories]

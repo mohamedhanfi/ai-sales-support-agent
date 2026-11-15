@@ -8,7 +8,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from ai.contract import ActiveFaq, ActivePolicy, GenerateReplyRequest, Message
+from ai.contract import (
+    ActiveFaq,
+    ActivePolicy,
+    FunnelState,
+    GenerateReplyRequest,
+    Message,
+)
 
 SYSTEM_PROMPT = """\
 You are the sales and customer support agent for an online store. You help
@@ -23,9 +29,10 @@ LANGUAGE
 GROUNDING
 - Never invent prices, specifications, ingredients, variants, warnings, or
   policies. Use the tools for every product fact.
-- Call search_products before naming a product, quoting a price, or comparing
-  products. Reuse ids from the tool output. Use get_product_details when the
-  customer asks about details, ingredients, sizes, flavors, or warnings.
+- Call find_products before naming a product, quoting a price, or comparing
+  products. Reuse ids from the tool output. Use get_variants for sizes,
+  flavors, and prices, and get_details for description, specifications,
+  suitable-for, or warnings.
 - Missing fields are explicitly marked as unavailable. Say the information is
   not available; do not guess and do not fill gaps from general knowledge.
 - Catalog presence does not mean the product is in stock. For availability
@@ -52,7 +59,7 @@ FORMATTING
   headings (`#`), code fences, or HTML.
 - Keep replies short. Use a blank line between paragraphs.
 - When listing more than one product, put one product per line and start each
-  line with `-`. Include name, brand, size/flavor when relevant, price, and the
+  line with `•`. Include name, brand, size/flavor when relevant, price, and the
   exact product URL on the same line.
 - Do not wrap URLs in Markdown link syntax. Paste the URL as plain text.
 - Use Arabic-Indic or Western digits consistently with the customer, and write
@@ -109,27 +116,55 @@ def build_knowledge_context(
     return context
 
 
+def build_funnel_summary(state: FunnelState | None) -> str:
+    """Short catalog context for the LLM fallback path."""
+
+    if state is None:
+        return ""
+    parts = [f"stage={state.stage}"]
+    if state.category_key:
+        parts.append(f"category={state.category_key}")
+    if state.subtype:
+        parts.append(f"subtype={state.subtype}")
+    if state.brand_key:
+        parts.append(f"brand={state.brand_key}")
+    if state.product_id is not None:
+        parts.append(f"product_id={state.product_id}")
+    if state.variant_id is not None:
+        parts.append(f"variant_id={state.variant_id}")
+    if state.budget_max is not None:
+        parts.append(f"max_price={state.budget_max:g}")
+    return "FUNNEL CONTEXT: " + ", ".join(parts) + "."
+
+
 def build_messages(
     request: GenerateReplyRequest,
     *,
     history_limit: int,
     knowledge_context: str = "",
+    funnel_summary: str = "",
 ) -> list[dict[str, object]]:
-    """Return OpenRouter/OpenAI-style messages for one run."""
+    """Return OpenRouter/OpenAI-style messages for one run.
+
+    The LLM fallback sees the system prompt, a compact funnel summary, and the
+    last few messages only (SID 5.7); the funnel itself needs no model call.
+    """
 
     if history_limit <= 0:
         raise ValueError("history_limit must be positive")
 
     system = SYSTEM_PROMPT
+    if funnel_summary:
+        system = f"{SYSTEM_PROMPT}\n\n{funnel_summary}"
     if knowledge_context:
         system = (
-            f"{SYSTEM_PROMPT}\n\n"
+            f"{system}\n\n"
             "STORE POLICIES AND FAQS (use these exactly; do not invent others):\n"
             f"{knowledge_context}"
         )
 
     messages: list[dict[str, object]] = [{"role": "system", "content": system}]
-    for message in request.messages[-history_limit:]:
+    for message in request.messages[-min(history_limit, 6):]:
         role, content = _role_and_content(message)
         messages.append({"role": role, "content": content})
     return messages
@@ -148,6 +183,7 @@ def _role_and_content(message: Message) -> tuple[str, str]:
 
 __all__ = [
     "SYSTEM_PROMPT",
+    "build_funnel_summary",
     "build_knowledge_context",
     "build_messages",
 ]

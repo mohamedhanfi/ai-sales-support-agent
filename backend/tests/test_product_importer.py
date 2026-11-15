@@ -1,3 +1,11 @@
+"""Synthetic tests for the workbook importer (SID 6.3).
+
+Every fixture here is invented. No test reads the real workbook; that file is
+private and untracked.
+"""
+
+from __future__ import annotations
+
 import json
 from collections import Counter
 from decimal import Decimal
@@ -7,539 +15,396 @@ import openpyxl
 import pytest
 from sqlalchemy.orm import Session
 
+from backend.ingestion import product_importer
 from backend.ingestion.product_importer import (
+    SOURCE_COLUMNS,
     SOURCE_SHEET,
+    ReconciliationError,
     SourceGuardError,
     import_products,
-    load_records,
     load_xlsx_records,
-    report_as_text,
-    write_report,
 )
 from database.models import Product, ProductVariant
 
-
-def _write_json(path: Path, payload) -> Path:
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    return path
-
-
-def _file_a_product(**overrides):
-    product = {
-        "id": "p1",
-        "title": "Whey Protein",
-        "vendor": "TestLab",
-        "description_text": "Whey description",
-        "price_min": "900",
-        "currency": "EGP",
-        "url": "https://example.com/p/1",
-        "updated_at": "2026-11-01T10:00:00Z",
-        "collections": [{"title": "Home page"}, {"title": "Protein"}],
-        "tags": [],
-        "options": [{"name": "Size"}],
-        "variants": [
-            {"title": "1kg", "price": "900", "sku": "W1"},
-            {"title": "2kg", "price": "900", "sku": "W2"},
-        ],
-    }
-    product.update(overrides)
-    return product
+WHEY = "Whey Protein (منتجات واي بروتين)"
+CREATINE = "Creatine (منتجات الكرياتين)"
+AMINO = "Amino Acids (منتجات الأحماض الأمينية)"
 
 
-def test_generic_json_import_counts_and_zero_price(
-    session: Session, tmp_path: Path
-) -> None:
-    path = _write_json(
-        tmp_path / "generic.json",
-        [
-            {
-                "name": "Creatine",
-                "brand": "TestLab",
-                "category": "Creatine",
-                "price": "1400",
-                "currency": "EGP",
-            },
-            {"name": "Zero Price", "price": "0", "currency": "EGP"},
-            {"name": "", "price": "10", "currency": "EGP"},
-            {"name": "No Currency", "price": "10"},
-        ],
-    )
-
-    report = import_products(session, path)
-    session.commit()
-
-    totals = report.totals
-    assert totals.rows == 4
-    assert totals.imported == 2
-    assert totals.skipped == 2
-    assert totals.errors == 2
-
-    zero = session.query(Product).filter(Product.name == "Zero Price").one()
-    assert zero.price is None
-    assert zero.raw_price == Decimal("0.00")
-    assert zero.price_min is None
-
-
-def test_file_a_shape_derives_category_and_variants(
-    session: Session, tmp_path: Path
-) -> None:
-    path = _write_json(tmp_path / "file_a.json", {"products": [_file_a_product()]})
-
-    report = import_products(session, path)
-    session.commit()
-
-    product = session.query(Product).one()
-    assert product.name == "Whey Protein"
-    assert product.category == "Protein"
-    assert product.external_product_key == "p1"
-    assert product.price == Decimal("900.00")
-    assert product.price_min == Decimal("900.00")
-    assert product.price_max == Decimal("900.00")
-    assert product.source_updated_at is not None
-    assert len(product.variants) == 2
-    assert {variant.option_name for variant in product.variants} == {"Size"}
-    assert report.totals.imported == 1
-
-
-def test_mixed_variant_prices_leave_product_price_null(
-    session: Session, tmp_path: Path
-) -> None:
-    product = _file_a_product(
-        variants=[
-            {"title": "1kg", "price": "900", "sku": "W1"},
-            {"title": "2kg", "price": "1600", "sku": "W2"},
-        ]
-    )
-    path = _write_json(tmp_path / "mixed.json", {"products": [product]})
-
-    report = import_products(session, path)
-    session.commit()
-
-    stored = session.query(Product).one()
-    assert stored.price is None
-    assert stored.price_min == Decimal("900.00")
-    assert stored.price_max == Decimal("1600.00")
-    assert any("different prices" in issue.message for issue in report.issues)
-
-
-def test_duplicate_external_key_is_skipped(
-    session: Session, tmp_path: Path
-) -> None:
-    first = _file_a_product()
-    duplicate = _file_a_product(title="Whey Duplicate", url="https://example.com/p/2")
-    path = _write_json(tmp_path / "dupes.json", {"products": [first, duplicate]})
-
-    report = import_products(session, path)
-    session.commit()
-
-    assert report.totals.imported == 1
-    assert report.totals.duplicates == 1
-    assert session.query(Product).count() == 1
-
-
-def test_second_import_is_unchanged_then_updates(
-    session: Session, tmp_path: Path
-) -> None:
-    path = _write_json(tmp_path / "upsert.json", {"products": [_file_a_product()]})
-
-    first = import_products(session, path)
-    session.commit()
-    second = import_products(session, path)
-    session.commit()
-    assert first.totals.imported == 1
-    assert second.totals.unchanged == 1
-
-    changed = _file_a_product(title="Whey Protein Updated")
-    _write_json(tmp_path / "upsert.json", {"products": [changed]})
-    third = import_products(session, path)
-    session.commit()
-    assert third.totals.updated == 1
-    assert session.query(Product).one().name == "Whey Protein Updated"
-
-
-def test_dry_run_does_not_write(session: Session, tmp_path: Path) -> None:
-    path = _write_json(tmp_path / "dry.json", {"products": [_file_a_product()]})
-    report = import_products(session, path, dry_run=True)
-    session.commit()
-    assert report.totals.imported == 1
-    assert session.query(Product).count() == 0
-
-
-def test_overlay_applies_only_to_url_matches(
-    session: Session, tmp_path: Path
-) -> None:
-    base = [
-        _file_a_product(),
-        _file_a_product(id="p2", title="Other", url="https://example.com/p/2"),
-    ]
-    base_path = _write_json(tmp_path / "base.json", {"products": base})
-
-    workbook = openpyxl.Workbook()
-    sheet = workbook.active
-    sheet.title = "Main Products"
-    sheet.append(
-        [
-            "Product URL",
-            "Specifications",
-            "Available Sizes",
-            "Flavor",
-            "Suitable For",
-            "Warnings",
-        ]
-    )
-    sheet.append(
-        [
-            "https://example.com/p/1",
-            "5g creatine",
-            "1kg, 2kg",
-            "Strawberry",
-            "Adults",
-            "Keep dry",
-        ]
-    )
-    overlay_path = tmp_path / "overlay.xlsx"
-    workbook.save(overlay_path)
-
-    report = import_products(session, base_path, overlay_path=overlay_path)
-    session.commit()
-
-    matched = session.query(Product).filter(Product.name == "Whey Protein").one()
-    other = session.query(Product).filter(Product.name == "Other").one()
-    assert matched.specifications == "5g creatine"
-    assert matched.available_sizes == "1kg, 2kg"
-    assert matched.flavor == "Strawberry"
-    assert matched.suitable_for == "Adults"
-    assert matched.warnings == "Keep dry"
-    assert other.specifications is None
-    assert report.overlay == str(overlay_path)
-
-
-def test_csv_base_is_supported(session: Session, tmp_path: Path) -> None:
-    path = tmp_path / "base.csv"
-    path.write_text(
-        "name,brand,price,currency,product_url\n"
-        "Creatine,TestLab,1400,EGP,https://example.com/p/1\n",
-        encoding="utf-8",
-    )
-    report = import_products(session, path)
-    session.commit()
-    assert report.totals.imported == 1
-    assert session.query(Product).one().name == "Creatine"
-
-
-def test_load_records_reports_format(tmp_path: Path) -> None:
-    path = _write_json(tmp_path / "file_a.json", {"products": [_file_a_product()]})
-    records, source_format = load_records(path)
-    assert source_format == "json"
-    assert records[0].name == "Whey Protein"
-
-
-def test_report_is_written_as_json_and_text(
-    session: Session, tmp_path: Path
-) -> None:
-    path = _write_json(tmp_path / "report.json", {"products": [_file_a_product()]})
-    report = import_products(session, path, dry_run=True)
-
-    json_path = tmp_path / "out" / "report.json"
-    text_path = tmp_path / "out" / "report.txt"
-    write_report(report, json_path, text_path)
-
-    assert json_path.exists()
-    assert text_path.exists()
-    assert "rows=1" in report_as_text(report)
-    payload = json.loads(json_path.read_text(encoding="utf-8"))
-    assert payload["totals"]["imported"] == 1
-
-
-def test_variant_custom_values_are_kept(session: Session, tmp_path: Path) -> None:
-    product = _file_a_product(
-        options=[{"name": "Flavor"}],
-        variants=[
-            {"title": "Default Title", "option1": "Strawberry", "price": "100"},
-            {"title": "Chocolate", "price": "100"},
-        ],
-    )
-    path = _write_json(tmp_path / "variants.json", {"products": [product]})
-    import_products(session, path)
-    session.commit()
-
-    values = {
-        variant.option_value
-        for variant in session.query(ProductVariant).all()
-    }
-    assert "Strawberry" in values
-    assert "Chocolate" in values
-
-
-def _overlay_workbook(tmp_path: Path, rows):
-    workbook = openpyxl.Workbook()
-    sheet = workbook.active
-    sheet.title = "Main Products"
-    sheet.append(
-        [
-            "Product URL",
-            "Specifications",
-            "Available Sizes",
-            "Flavor",
-            "Suitable For",
-            "Warnings",
-        ]
-    )
-    for row in rows:
-        sheet.append(row)
-    path = tmp_path / "overlay.xlsx"
-    workbook.save(path)
-    return path
-
-
-def test_generic_repeated_warning_is_not_imported_per_product(
-    session: Session, tmp_path: Path
-) -> None:
-    base = [
-        _file_a_product(),
-        _file_a_product(id="p2", title="Other", url="https://example.com/p/2"),
-    ]
-    base_path = _write_json(tmp_path / "base.json", {"products": base})
-    overlay_path = _overlay_workbook(
-        tmp_path,
-        [
-            ["https://example.com/p/1", None, None, None, None, "Same generic warning"],
-            ["https://example.com/p/2", None, None, None, None, "Same generic warning"],
-        ],
-    )
-
-    report = import_products(session, base_path, overlay_path=overlay_path)
-    session.commit()
-
-    assert all(product.warnings is None for product in session.query(Product).all())
-    assert any(
-        "generic repeated warning" in issue.message for issue in report.issues
-    )
-
-
-def test_distinct_warnings_are_imported_per_product(
-    session: Session, tmp_path: Path
-) -> None:
-    base = [
-        _file_a_product(),
-        _file_a_product(id="p2", title="Other", url="https://example.com/p/2"),
-    ]
-    base_path = _write_json(tmp_path / "base.json", {"products": base})
-    overlay_path = _overlay_workbook(
-        tmp_path,
-        [
-            ["https://example.com/p/1", None, None, None, None, "Keep dry"],
-            ["https://example.com/p/2", None, None, None, None, "Keep cold"],
-        ],
-    )
-
-    import_products(session, base_path, overlay_path=overlay_path)
-    session.commit()
-
-    warnings = {
-        product.name: product.warnings for product in session.query(Product).all()
-    }
-    assert warnings == {"Whey Protein": "Keep dry", "Other": "Keep cold"}
-
-
-SOURCE_COLUMNS = (
-    "Product ID",
-    "Product Name",
-    "Brand",
-    "Category",
-    "Description",
-    "Ingredients",
-    "Specifications",
-    "Available Sizes",
-    "Price",
-    "Flavor",
-    "Suitable For",
-    "Warnings",
-    "Product URL",
-)
-
-
-def _source_row(**overrides):
-    row = {
-        "Product ID": "PROD-001",
-        "Product Name": "Creatine",
-        "Brand": "TestLab",
-        "Category": "Creatine (منتجات الكرياتين)",
-        "Description": "Creatine monohydrate",
-        "Ingredients": "Creatine",
-        "Specifications": "300 g",
-        "Available Sizes": "300 g",
-        "Price": 500,
-        "Flavor": "Unflavored",
-        "Suitable For": "Adults",
-        "Warnings": None,
-        "Product URL": "https://example.com/products/creatine",
-    }
-    row.update(overrides)
-    return row
-
-
-def _source_workbook(
-    tmp_path: Path,
-    rows,
+def _row(
+    product_id: str,
+    name: str,
     *,
-    sheet: str = SOURCE_SHEET,
-    include_summary: bool = True,
+    brand: str = "DemoLab (DemoLab)",
+    category: str = WHEY,
+    description: object = "وصف المنتج",
+    ingredients: object = "غير متوفر (المتجر لا ينشر بيانات المكونات)",
+    specifications: object = "الوزن 1 كجم",
+    sizes: object = "1 كجم",
+    price: object = 1000,
+    flavor: object = "شوكليت، فراولة",
+    suitable_for: object = "للرياضيين",
+    warnings: object = "لا يوجد",
+    url: str | None = None,
+) -> dict[str, object]:
+    return {
+        "Product ID": product_id,
+        "Product Name": name,
+        "Brand": brand,
+        "Category": category,
+        "Description": description,
+        "Ingredients": ingredients,
+        "Specifications": specifications,
+        "Available Sizes": sizes,
+        "Price": price,
+        "Flavor": flavor,
+        "Suitable For": suitable_for,
+        "Warnings": warnings,
+        "Product URL": url or f"https://example.test/p/{product_id}",
+    }
+
+
+def _write_workbook(
+    path: Path,
+    rows: list[dict[str, object]],
+    *,
+    headers: list[str] | None = None,
+    sheet_name: str = SOURCE_SHEET,
+    excluded: int = 3,
+    mismatch: bool = False,
 ) -> Path:
     workbook = openpyxl.Workbook()
-    worksheet = workbook.active
-    worksheet.title = sheet
-    worksheet.append(list(SOURCE_COLUMNS))
+    sheet = workbook.active
+    sheet.title = sheet_name
+    sheet.append(headers or list(SOURCE_COLUMNS))
     for row in rows:
-        worksheet.append([row.get(column) for column in SOURCE_COLUMNS])
+        sheet.append([row.get(column) for column in (headers or SOURCE_COLUMNS)])
 
-    if include_summary:
-        summary = workbook.create_sheet("ملخص")
-        summary.append(["الملخص", "القيمة"])
-        summary.append(["إجمالي المنتجات في المتجر", len(rows)])
-        summary.append(["المنتجات الأساسية في الملف", len(rows)])
-        summary.append(["مستبعد: عينات/عروض/بوكسات", 0])
-        summary.append(["توزيع الأقسام", None])
-        for category, count in Counter(row["Category"] for row in rows).items():
-            summary.append([category, count])
-        summary.append(["ملاحظات", None])
+    categories = Counter(str(row["Category"]) for row in rows)
+    brands = Counter(str(row["Brand"]) for row in rows)
+    summary = workbook.create_sheet("ملخص")
+    summary.append(["Synthetic catalog", None, None])
+    summary.append([None, None, None])
+    summary.append(["المصدر", "https://example.test", None])
+    summary.append(["إجمالي المنتجات في المتجر", len(rows) + excluded, None])
+    summary.append(["المنتجات الأساسية في الملف", len(rows), None])
+    summary.append(["مستبعد: عينات/عروض/بوكسات", excluded, None])
+    summary.append([None, None, None])
+    summary.append(["توزيع الأقسام", None, None])
+    summary.append(["Category", "عدد المنتجات", "النسبة %"])
+    for category, count in categories.items():
+        english = category.split(" (")[0]
+        summary.append([english, count, 0.0])
+    summary.append(["ملاحظات:", None, None])
 
-        brands = workbook.create_sheet("Brands")
-        brands.append(["Brand", "Count"])
-        for brand, count in Counter(row["Brand"] for row in rows).items():
-            brands.append([brand, count])
+    brand_sheet = workbook.create_sheet("Brands")
+    brand_sheet.append(["Brand", "عدد المنتجات"])
+    for brand, count in brands.items():
+        brand_sheet.append([brand, count])
 
-    path = tmp_path / "source.xlsx"
+    if mismatch:
+        brands = Counter({"Unknown (Unknown)": len(rows)})
+        brand_sheet.delete_rows(2, brand_sheet.max_row)
+        for brand, count in brands.items():
+            brand_sheet.append([brand, count])
+
     workbook.save(path)
     return path
 
 
-def test_xlsx_groups_rows_into_one_product_with_variants(
-    session: Session, tmp_path: Path
-) -> None:
-    rows = [
-        _source_row(
-            **{
-                "Product ID": "PROD-001",
-                "Product Name": "Whey",
-                "Available Sizes": "1 kg",
-                "Price": 900,
-                "Flavor": "Vanilla",
-                "Product URL": "https://example.com/products/whey-1kg",
-            }
-        ),
-        _source_row(
-            **{
-                "Product ID": "PROD-002",
-                "Product Name": "Whey",
-                "Available Sizes": "2 kg",
-                "Price": 1600,
-                "Flavor": "Chocolate",
-                "Product URL": "https://example.com/products/whey-2kg",
-            }
-        ),
-        _source_row(
-            **{
-                "Product ID": "PROD-003",
-                "Product Name": "Shaker",
-                "Category": "Sports Accessories (أكسسوارات رياضية)",
-                "Available Sizes": "700 ml",
-                "Price": 150,
-                "Product URL": "https://example.com/products/shaker",
-            }
-        ),
+@pytest.fixture()
+def workbook(tmp_path: Path) -> Path:
+    return _write_workbook(
+        tmp_path / "catalog.xlsx",
+        [
+            _row("1", "واي بروتين", sizes="1 كجم | 2 كجم"),
+            _row("2", "واي بروتين", sizes="2 كجم", price=2000),
+            _row(
+                "3",
+                "واي بروتين ايزوليت",
+                brand="ماسل ادد (Muscle Add)",
+                flavor="شوكليت و فانيليا",
+            ),
+        ],
+    )
+
+
+def test_load_groups_variants_and_parses_fields(workbook: Path) -> None:
+    records, metadata = load_xlsx_records(workbook)
+
+    assert metadata.source_rows == 3
+    assert metadata.products == 2
+    assert metadata.variants == 3
+    assert metadata.reconciliation["ok"] is True
+
+    whey = next(record for record in records if record.name == "واي بروتين")
+    assert whey.brand == "DemoLab"
+    assert whey.brand_en == "DemoLab"
+    assert whey.category_key == "whey_protein"
+    assert whey.category_ar == "منتجات واي بروتين"
+    assert whey.subtypes == ["whey"]
+    assert [variant.size_label for variant in whey.variants] == [
+        "1 كجم | 2 كجم",
+        "2 كجم",
     ]
-    path = _source_workbook(tmp_path, rows)
+    assert [variant.price for variant in whey.variants] == [
+        Decimal("1000"),
+        Decimal("2000"),
+    ]
+    assert whey.variants[0].external_variant_key == "1"
 
-    report = import_products(session, path)
+
+def test_brand_alias_merge_and_flavor_split(workbook: Path) -> None:
+    records, metadata = load_xlsx_records(workbook)
+    isolate = next(record for record in records if "ايزوليت" in record.name)
+    assert isolate.brand == "ماسل ادد"
+    assert isolate.brand_en == "Muscle Add"
+    assert isolate.brand_key == "muscle_add"
+    assert isolate.variants[0].flavors == ["شوكليت و فانيليا"]
+    assert metadata.brand_merges == []
+
+
+def test_repeated_brand_labels_are_reported_as_merges(tmp_path: Path) -> None:
+    path = _write_workbook(
+        tmp_path / "merges.xlsx",
+        [
+            _row("1", "منتج أول", brand="دوريان (DY Nutrition)"),
+            _row("2", "منتج ثان", brand="دي واي (DY Nutrition)"),
+        ],
+    )
+    _, metadata = load_xlsx_records(path)
+    assert metadata.brand_merges == [
+        {
+            "brand_key": "dy_nutrition",
+            "canonical": "دوريان",
+            "canonical_en": "DY Nutrition",
+            "source_labels": ["دوريان (DY Nutrition)", "دي واي (DY Nutrition)"],
+        }
+    ]
+
+
+def test_placeholder_fields_become_null(tmp_path: Path) -> None:
+    path = _write_workbook(
+        tmp_path / "placeholders.xlsx",
+        [
+            _row(
+                "1",
+                "واي بروتين",
+                description="غير متوفر",
+                ingredients="غير متوفر (المتجر لا ينشر بيانات المكونات)",
+                specifications="غير محدد",
+                sizes="N/A",
+                flavor="-",
+                suitable_for="لا ينطبق",
+                warnings="",
+            )
+        ],
+    )
+    records, metadata = load_xlsx_records(path)
+    variant = records[0].variants[0]
+    assert variant.description is None
+    assert variant.ingredients is None
+    assert variant.specifications is None
+    assert variant.size_label is None
+    assert variant.flavors == []
+    assert variant.suitable_for is None
+    assert variant.warnings is None
+    assert metadata.placeholder_counts == {
+        "Available Sizes": 1,
+        "Description": 1,
+        "Flavor": 1,
+        "Ingredients": 1,
+        "Specifications": 1,
+        "Suitable For": 1,
+        "Warnings": 1,
+    }
+
+
+def test_price_range_is_null_with_warning(tmp_path: Path) -> None:
+    path = _write_workbook(
+        tmp_path / "price.xlsx",
+        [
+            _row("1", "كرياتين", category=CREATINE, price="125 - 140"),
+            _row("2", "كرياتين مونو", category=CREATINE, price=0),
+        ],
+    )
+    records, metadata = load_xlsx_records(path)
+    prices = {
+        variant.external_variant_key: variant.price
+        for record in records
+        for variant in record.variants
+    }
+    assert prices == {"1": None, "2": None}
+    assert len(metadata.price_warnings) == 2
+
+
+def test_sizes_and_servings(tmp_path: Path) -> None:
+    path = _write_workbook(
+        tmp_path / "sizes.xlsx",
+        [
+            _row("1", "واي بروتين", sizes="2 كجم | 30 جرعة"),
+            _row("2", "واي بروتين", sizes="عدد جرعات 45"),
+            _row("3", "واي بروتين", sizes="500 جم | غير محدد"),
+        ],
+    )
+    records, _ = load_xlsx_records(path)
+    variants = {
+        variant.external_variant_key: variant
+        for record in records
+        for variant in record.variants
+    }
+    assert variants["1"].size_label == "2 كجم | 30 جرعة"
+    assert variants["1"].servings == 30
+    assert variants["2"].servings == 45
+    assert variants["3"].size_label == "500 جم"
+    assert variants["3"].servings is None
+
+
+def test_subtypes_including_beef_isolate(tmp_path: Path) -> None:
+    path = _write_workbook(
+        tmp_path / "subtypes.xlsx",
+        [
+            _row("1", "واي بروتين", category=WHEY),
+            _row("2", "واي بروتين ايزوليت", category=WHEY),
+            _row("3", "بروتين ايزوليت بيف", category=WHEY),
+            _row("4", "بروتين كازين", category=WHEY),
+            _row("5", "كرياتين مونوهيدرات", category=CREATINE),
+            _row("6", "كرياتين HCL", category=CREATINE),
+        ],
+    )
+    records, metadata = load_xlsx_records(path)
+    subtypes = {record.name: record.subtypes for record in records}
+    assert subtypes["واي بروتين"] == ["whey"]
+    assert subtypes["واي بروتين ايزوليت"] == ["whey", "isolate"]
+    assert subtypes["بروتين ايزوليت بيف"] == ["beef", "isolate"]
+    assert subtypes["بروتين كازين"] == ["casein"]
+    assert subtypes["كرياتين مونوهيدرات"] == ["monohydrate"]
+    assert subtypes["كرياتين HCL"] == ["hcl"]
+    assert metadata.ambiguous_subtypes == []
+
+
+def test_sample_marker_disables_variant_and_product(tmp_path: Path) -> None:
+    path = _write_workbook(
+        tmp_path / "samples.xlsx",
+        [
+            _row("1", "عينة واي بروتين مجانية", category=WHEY),
+            _row("2", "واي بروتين", category=WHEY),
+        ],
+    )
+    records, _ = load_xlsx_records(path)
+    sample = next(record for record in records if "عينة" in record.name)
+    assert sample.is_active is False
+    assert sample.variants[0].is_active is False
+    normal = next(record for record in records if record.name == "واي بروتين")
+    assert normal.is_active is True
+
+
+def test_reconciliation_mismatch_fails(tmp_path: Path) -> None:
+    path = _write_workbook(
+        tmp_path / "mismatch.xlsx",
+        [_row("1", "واي بروتين")],
+        mismatch=True,
+    )
+    with pytest.raises(ReconciliationError, match="brand counts"):
+        load_xlsx_records(path)
+
+
+def test_source_guard_rejects_other_files(tmp_path: Path) -> None:
+    wrong_sheet = _write_workbook(
+        tmp_path / "other.xlsx", [_row("1", "واي بروتين")], sheet_name="Products"
+    )
+    with pytest.raises(SourceGuardError, match="Main Products"):
+        load_xlsx_records(wrong_sheet)
+
+    wrong_headers = _write_workbook(
+        tmp_path / "headers.xlsx",
+        [_row("1", "واي بروتين")],
+        headers=["id", "name"],
+    )
+    with pytest.raises(SourceGuardError, match="header"):
+        load_xlsx_records(wrong_headers)
+
+    with pytest.raises(SourceGuardError, match="only the approved workbook"):
+        product_importer.import_products(
+            session=None,  # type: ignore[arg-type]
+            source_path=tmp_path / "catalog.json",
+        )
+
+
+def test_import_replace_and_dry_run(session: Session, workbook: Path) -> None:
+    report = import_products(session, workbook, dry_run=True)
+    assert report.totals.rows == 3
+    assert session.query(Product).count() == 0
+
+    report = import_products(session, workbook, replace=True)
     session.commit()
-
+    assert report.totals.imported == 2
     assert session.query(Product).count() == 2
     assert session.query(ProductVariant).count() == 3
-    assert report.source_metadata is not None
-    assert report.source_metadata.variants == 3
 
-    whey = session.query(Product).filter(Product.name == "Whey").one()
-    assert whey.price is None
-    assert whey.price_min == Decimal("900.00")
-    assert whey.price_max == Decimal("1600.00")
-    assert {variant.product_url for variant in whey.variants} == {
-        "https://example.com/products/whey-1kg",
-        "https://example.com/products/whey-2kg",
-    }
-    assert {variant.flavor for variant in whey.variants} == {
-        "Vanilla",
-        "Chocolate",
-    }
-
-
-def test_xlsx_placeholder_values_become_null(
-    session: Session, tmp_path: Path
-) -> None:
-    rows = [
-        _source_row(
-            **{
-                "Description": None,
-                "Ingredients": "غير متوفر (المتجر لا ينشر بيانات المكونات)",
-                "Specifications": "غير متوفر",
-                "Flavor": "غير محدد",
-                "Warnings": "لا ينطبق",
-            }
-        )
-    ]
-    path = _source_workbook(tmp_path, rows)
-
-    import_products(session, path)
+    report = import_products(session, workbook, replace=True)
     session.commit()
-
-    product = session.query(Product).one()
-    assert product.description is None
-    assert product.ingredients is None
-    assert product.specifications is None
-    assert product.flavor is None
-    assert product.warnings is None
+    assert report.totals.imported == 2
+    assert session.query(ProductVariant).count() == 3
 
 
-def test_xlsx_price_range_is_kept_as_min_max(
-    session: Session, tmp_path: Path
+def test_clean_outputs_are_written(
+    session: Session, workbook: Path, tmp_path: Path
 ) -> None:
-    rows = [_source_row(**{"Price": "125 - 140", "Product Name": "Sauce"})]
-    path = _source_workbook(tmp_path, rows)
-
-    report = import_products(session, path)
-    session.commit()
-
-    product = session.query(Product).one()
-    assert product.price is None
-    assert product.price_min == Decimal("125.00")
-    assert product.price_max == Decimal("140.00")
-    assert report.source_metadata is not None
-    assert any("price range" in note for note in report.source_metadata.price_warnings)
-
-
-def test_xlsx_source_guard_requires_main_products_sheet(tmp_path: Path) -> None:
-    path = _source_workbook(tmp_path, [_source_row()], sheet="Products")
-
-    with pytest.raises(SourceGuardError, match="Main Products"):
-        load_xlsx_records(path)
+    json_path = tmp_path / "clean" / "products_clean.json"
+    report_path = tmp_path / "clean" / "cleaning_report.md"
+    import_products(
+        session,
+        workbook,
+        clean_json_path=json_path,
+        cleaning_report_path=report_path,
+    )
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert payload["products"] == 2
+    assert payload["variants"] == 3
+    assert len(payload["catalog"]) == 2
+    assert "Placeholders nulled" in report_path.read_text(encoding="utf-8")
 
 
-def test_xlsx_source_guard_requires_columns(tmp_path: Path) -> None:
-    workbook = openpyxl.Workbook()
-    worksheet = workbook.active
-    worksheet.title = SOURCE_SHEET
-    worksheet.append(["Product ID", "Product Name", "Price"])
-    worksheet.append(["PROD-001", "Creatine", 500])
-    path = tmp_path / "missing-columns.xlsx"
-    workbook.save(path)
+def test_identity_masking(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rules_path = tmp_path / "rules.json"
+    rules_path.write_text(
+        json.dumps(
+            {
+                "store_names": ["TestStore", "تست ستور"],
+                "domains": ["teststore.test"],
+                "phones": ["01000000000"],
+                "allow_domains": [],
+                "placeholders": {
+                    "store": "[STORE]",
+                    "domain": "[STORE_DOMAIN]",
+                    "url": "[STORE_URL]",
+                    "phone": "[PHONE]",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(product_importer, "_IDENTITY_RULES_PATH", rules_path)
+    monkeypatch.setenv("MASK_STORE_IDENTITY", "1")
 
-    with pytest.raises(SourceGuardError, match="missing required columns"):
-        load_xlsx_records(path)
-
-
-def test_xlsx_source_guard_rejects_sample_rows(tmp_path: Path) -> None:
-    rows = [_source_row(**{"Product Name": "عينة مجانية بروتين"})]
-    path = _source_workbook(tmp_path, rows)
-
-    with pytest.raises(SourceGuardError, match="sample/offer"):
-        load_xlsx_records(path)
+    path = _write_workbook(
+        tmp_path / "masked.xlsx",
+        [
+            _row(
+                "1",
+                "واي بروتين",
+                brand="TestStore (TestStore)",
+                description="منتج من TestStore اتصل 01000000000",
+                url="https://teststore.test/p/1",
+            )
+        ],
+    )
+    records, metadata = load_xlsx_records(path)
+    record = records[0]
+    assert metadata.masked is True
+    assert record.brand == "[STORE]"
+    assert record.brand_key == "store_brand_1"
+    assert record.variants[0].description == "منتج من [STORE] اتصل [PHONE]"
+    assert record.variants[0].product_url == "https://[STORE_DOMAIN]/p/1"

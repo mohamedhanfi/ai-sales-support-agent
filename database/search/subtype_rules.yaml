@@ -1,0 +1,29 @@
+# Subtype rules (SID 6.4).
+#
+# Subtypes are derived from the product name only. Keywords are normalized
+# before matching. `base_category` limits a rule group to one category.
+software_note: "Keep this file free of store identifiers."
+
+rules:
+  - base_category: whey_protein
+    # A protein product with neither beef nor casein is whey (see default).
+    default_subtype: whey
+    subtypes:
+      - tag: whey
+        any: [واي, whey]
+      - tag: beef
+        any: [بيف, لحم, بقري, beef, bovine]
+      - tag: casein
+        any: [كازين, كازيين, casein]
+      - tag: hydrolyzed
+        any: [هيدرو, هيدروليز, هيدروليزد, hydrolyzed, hydrolysate]
+      - tag: isolate
+        any: [ايزوليت, أيزوليت, ايزو, isolate, iso]
+    suppress_default_when: [beef, casein]
+
+  - base_category: creatine
+    subtypes:
+      - tag: hcl
+        any: [hcl, هيدروكلوريد]
+      - tag: monohydrate
+        any: [مونو, مونوهيدرات, monohydrate]

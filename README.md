@@ -13,13 +13,11 @@ This is a local demo, not a production multi-tenant setup.
 
 ## Data
 
-The repository is private, so the approved real catalog is committed:
+The repository is private, so the real catalog is the dataset — but it stays on disk and out of Git:
 
-- `Data/source/` — the real `Main Products` workbook plus the flattened policy/FAQ JSON. This is the only dataset the database is built from.
-- `Data/clean/` — the importer's cleaned catalog (`products_clean.json`) and its report (`cleaning_report.md`).
-- `Data/work/` — local reports, diagnostics, and the database backup (gitignored).
+- `Data/private/` — the real `Main Products` workbook, the flattened policy/FAQ JSON, the importer's cleaned catalog and report, and DB backups. This is the only dataset the database is built from.
+- `Data/work/` — local reports, diagnostics (gitignored).
 - `Data/archive/` — superseded exports kept locally (gitignored).
-- `Data/private/` — leftover private/anonymization working files (gitignored).
 
 No synthetic, sample, or demo product data is ever loaded into the database; unit tests use small in-memory fixtures only. The store's real brands and product URLs are kept in the catalog (SID Open Item 6); only the app's own name, logo, and page titles avoid the store identity.
 
@@ -46,7 +44,7 @@ Run all Python commands from the repository root.
 | Frontend | `cd frontend` then `npm run dev` |
 | Scripts | `python -m backend.scripts.<name>` |
 | Tests | `pytest` |
-| Evals (deterministic) | `python -m ai.evals.run` |
+| Evals (deterministic) | `python -m ai.evals.run` (or `--funnel-only` for the catalog journeys) |
 | Evals (live, needs the key) | `python -m ai.evals.run --live --limit 5` |
 
 The API runs at `http://localhost:8000` and the dashboard at `http://localhost:3000`. Copy `.env.example` to `.env` and `frontend/.env.example` to `frontend/.env.local` and fill in the values you need; only the example files are committed.
@@ -57,13 +55,17 @@ The agent calls OpenRouter's OpenAI-compatible chat-completions API directly wit
 
 Free models have low request and daily limits, and their providers **may log prompts**. Keep real customer data out of tests, evals, and the playground.
 
+### Catalog funnel
+
+Ordinary catalog browsing is answered by code, not by the model: `category → brand → product → variant → details`, with one budget question and paged lists. Those replies are rendered from the database, so a price or size cannot be invented, and they cost no tokens. The model is still used for policies, availability, comparisons, discounts/samples, complaints, order requests, and anything else the funnel cannot resolve; the output guard runs on every reply either way. `ai_runs.stage` and `ai_runs.llm_called` record which path answered.
+
 ### Live evaluation
 
 `python -m ai.evals.run --live --limit N` runs a small batch, caches each case's result under `ai/evals/results/` (gitignored) so a later run resumes, backs off on 429, and stops before `LLM_MAX_CALLS_PER_DAY`. Use `--refresh` to ignore the cache.
 
 ### Development playground (remove before deployment)
 
-With `APP_ENV=development` the API mounts `POST /api/dev/reply` and the frontend serves `http://localhost:3000/playground`. The page is an Arabic RTL chat box that shows the action, handoff or blocked reason, tool calls and sources, latency, tokens, and model, plus a raw-JSON toggle. It persists nothing, has no auth, and never executes a handoff.
+With `APP_ENV=development` the API mounts `POST /api/dev/reply` and the frontend serves `http://localhost:3000/playground`. The page is an Arabic RTL chat box that shows the action, handoff or blocked reason, funnel stage, whether the LLM was called, tool calls and sources, latency, tokens, and model, plus a raw-JSON toggle and a reset for the funnel state. It persists nothing, has no auth, and never executes a handoff.
 
 **This is a development tool only.** It must be removed or disabled (`APP_ENV` left at `production`) before any deployment.
 
@@ -72,8 +74,8 @@ With `APP_ENV=development` the API mounts `POST /api/dev/reply` and the frontend
 - `ai/` — AI service and stable `generate_reply()` interface (imports `database/` only)
 - `backend/` — FastAPI app (imports `ai/` and `database/`)
 - `database/` — SQLAlchemy models, Alembic migrations, search helpers (imports neither)
-- `Data/` — committed source/clean data and gitignored working folders (see above)
+- `Data/` — private dataset and gitignored working folders (see above)
 - `frontend/` — Next.js dashboard
-- `tests/` — integration tests against the committed real source
+- `tests/` — cross-package integration tests (in-memory fixtures)
 
 The dashboard screens currently run on clearly labelled demo data; the only backend call wired so far is `GET /api/health`.

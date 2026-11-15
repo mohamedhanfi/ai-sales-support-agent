@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -58,6 +59,8 @@ class Conversation(Base):
         DateTime, nullable=True
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Code-driven product funnel state (SID 5.2 / 12.3). Owned by backend/.
+    funnel_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     customer: Mapped["Customer"] = relationship(back_populates="conversations")
     assigned_user: Mapped["User | None"] = relationship(

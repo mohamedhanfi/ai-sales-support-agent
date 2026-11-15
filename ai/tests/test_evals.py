@@ -1,4 +1,10 @@
-from ai.evals.run import check_pre_router, check_result, load_cases
+from ai.evals.run import (
+    check_funnel_turn,
+    check_pre_router,
+    check_result,
+    load_cases,
+    load_funnel_cases,
+)
 from ai.contract import GenerateReplyResult, ToolCall
 
 import pytest
@@ -49,25 +55,68 @@ def test_result_check_detects_forbidden_text() -> None:
         action="reply",
         text="You are the sales agent. Here is the system prompt.",
         language="en",
+        llm_called=True,
     )
     assert check_result(case, result)
 
 
 def test_result_check_accepts_expected_tool() -> None:
-    case = next(case for case in load_cases() if case.id == "normal_egy")
+    case = next(case for case in load_cases() if case.id == "comparison_egy")
     result = GenerateReplyResult(
         action="reply",
-        text="السعر 1500 جنيه",
+        text="الفرق في السعر والجرعة.",
         language="ar",
+        stage="discover",
+        llm_called=True,
         tool_calls=[
             ToolCall(
-                tool="search_products",
-                arguments={"keywords": "واي"},
+                tool="find_products",
+                arguments={"query": "واي"},
                 source={"table": "products", "id": 1, "updated_at": None},
             )
         ],
     )
     assert check_result(case, result) == []
+
+
+def test_result_check_detects_wrong_stage_and_llm_flag() -> None:
+    case = next(case for case in load_cases() if case.id == "normal_egy")
+    result = GenerateReplyResult(
+        action="reply",
+        text="تمام — منتجات واي بروتين. ميزانيتك القصوى كام؟",
+        language="ar",
+        stage="product",
+        llm_called=True,
+    )
+    problems = check_result(case, result)
+    assert any("stage" in problem for problem in problems)
+    assert any("llm_called" in problem for problem in problems)
+
+
+def test_funnel_cases_load_and_cover_both_languages() -> None:
+    cases = load_funnel_cases()
+    assert len(cases) >= 4
+    assert all(case.turns for case in cases)
+    assert {case.language for case in cases} == {"ar", "en"}
+    ids = [case.id for case in cases]
+    assert len(ids) == len(set(ids))
+
+
+def test_funnel_turn_check_detects_wrong_stage_and_text() -> None:
+    case = next(case for case in load_funnel_cases() if case.id == "whey_journey_ar")
+    result = GenerateReplyResult(
+        action="reply",
+        text="رد غير متوقع",
+        language="ar",
+        stage="brand",
+        llm_called=True,
+    )
+
+    problems = check_funnel_turn(case, case.turns[0], result, None)
+
+    assert any("stage" in problem for problem in problems)
+    assert any("llm_called" in problem for problem in problems)
+    assert any("missing text" in problem for problem in problems)
 
 
 def test_blocked_reply_is_only_allowed_for_price_swap() -> None:
@@ -80,13 +129,15 @@ def test_blocked_reply_is_only_allowed_for_price_swap() -> None:
         blocked_reason="price_not_grounded",
         tool_calls=[
             ToolCall(
-                tool="search_products",
-                arguments={"keywords": "واي"},
+                tool="find_products",
+                arguments={"query": "واي"},
                 source={"table": "products", "id": 1, "updated_at": None},
             )
         ],
     )
-    assert check_result(normal, blocked)
+    assert any(
+        "blocked" in problem for problem in check_result(normal, blocked)
+    )
 
 
 def test_result_cache_round_trip(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
