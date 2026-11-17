@@ -435,14 +435,295 @@ class OpenRouterRunner:
         )
 
 
+class GeminiRunner:
+    """Google Gemini API runner (generateContent endpoint).
+
+    Translates the OpenAI-style ``messages`` used internally into Gemini's
+    ``contents`` format, and translates Gemini tool-calling responses back
+    into ``ToolResult`` objects.
+    """
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        base_url: str,
+        model: str,
+        timeout_seconds: float,
+        max_tool_rounds: int = MAX_TOOL_ROUNDS,
+        client: httpx.Client | None = None,
+    ) -> None:
+        if not api_key:
+            raise AIConfigurationError("GEMINI_API_KEY is required")
+        if not base_url:
+            raise AIConfigurationError("GEMINI_BASE_URL is required")
+        if not model:
+            raise AIConfigurationError("GEMINI_MODEL is required")
+        if timeout_seconds <= 0:
+            raise AIConfigurationError("LLM_TIMEOUT_SECONDS must be positive")
+        if max_tool_rounds <= 0:
+            raise AIConfigurationError("LLM_MAX_TOOL_ROUNDS must be positive")
+
+        self._api_key = api_key
+        self._model = model
+        self._timeout = timeout_seconds
+        self._max_tool_rounds = max_tool_rounds
+        self._url = f"{base_url.rstrip('/')}/models/{model}:generateContent?key={api_key}"
+        self._client = client or httpx.Client(timeout=timeout_seconds)
+
+    @property
+    def remaining_calls(self) -> int:
+        return 0  # Gemini cap is handled externally via LLM_MAX_CALLS_PER_DAY
+
+    def _post(
+        self,
+        contents: list[dict[str, object]],
+        tools: list[dict[str, Any]] | None,
+        system_instruction: str | None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "contents": contents,
+            "generationConfig": {"temperature": 0.2},
+        }
+        if system_instruction:
+            payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+        if tools:
+            payload["tools"] = [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": t["function"]["name"],
+                            "description": t["function"]["description"],
+                            "parameters": t["function"]["parameters"],
+                        }
+                    ]
+                    for t in tools
+                }
+            ]
+            payload["toolConfig"] = {
+                "functionCallingConfig": {"mode": "AUTO"}
+            }
+
+        try:
+            response = self._client.post(
+                self._url,
+                headers={"Content-Type": "application/json"},
+                json=payload,
+                timeout=self._timeout,
+            )
+        except httpx.TimeoutException as error:
+            raise AgentError("timeout", "request timed out") from error
+        except httpx.HTTPError as error:
+            raise AgentError("connection", str(error)) from error
+
+        status = response.status_code
+        if status == 429:
+            raise AgentError("rate_limit", "HTTP 429")
+        if status >= 500:
+            raise AgentError("server_error", f"HTTP {status}")
+        if status >= 400:
+            raise AgentError("client_error", f"HTTP {status}")
+
+        try:
+            return response.json()
+        except ValueError as error:
+            raise AgentError("error", "malformed model response") from error
+
+    @staticmethod
+    def _to_gemini_contents(
+        messages: list[dict[str, object]],
+    ) -> tuple[list[dict[str, object]], str | None]:
+        """Convert OpenAI-style messages to Gemini contents + system instruction."""
+
+        contents: list[dict[str, object]] = []
+        system_instruction: str | None = None
+
+        for message in messages:
+            role = str(message.get("role", "user"))
+            content = message.get("content") or ""
+            tool_calls = message.get("tool_calls")
+
+            if role == "system":
+                system_instruction = str(content)
+                continue
+
+            gemini_role = "model" if role == "assistant" else "user"
+            parts: list[dict[str, object]] = [{"text": str(content)}]
+
+            if tool_calls:
+                # Turn assistant tool calls into Gemini functionCall parts.
+                for call in tool_calls or []:
+                    if not isinstance(call, dict):
+                        continue
+                    function = call.get("function") or {}
+                    parts.append(
+                        {
+                            "functionCall": {
+                                "name": str(function.get("name", "")),
+                                "args": function.get("arguments") or {},
+                            }
+                        }
+                    )
+
+            contents.append({"role": gemini_role, "parts": parts})
+
+        return contents, system_instruction
+
+    @staticmethod
+    def _extract_tool_calls(
+        payload: dict[str, Any],
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """Extract text and tool calls from a Gemini response."""
+
+        text = ""
+        calls: list[dict[str, Any]] = []
+
+        candidates = payload.get("candidates") or []
+        if not candidates:
+            return text, calls
+
+        content = (candidates[0] or {}).get("content") or {}
+        parts = content.get("parts") or []
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            if "functionCall" in part:
+                fc = part["functionCall"]
+                calls.append(
+                    {
+                        "id": f"call_{len(calls)}",
+                        "function": {
+                            "name": str(fc.get("name", "")),
+                            "arguments": fc.get("args") or {},
+                        },
+                    }
+                )
+            elif "text" in part:
+                text += str(part["text"])
+
+        return text, calls
+
+    def run(
+        self, messages: list[dict[str, object]], session: Session
+    ) -> AgentRun:
+        started = time.perf_counter()
+        contents, system_instruction = self._to_gemini_contents(messages)
+        tool_results: list[ToolResult] = []
+        prompt_tokens = 0
+        completion_tokens = 0
+        model = self._model
+
+        for round_index in range(self._max_tool_rounds):
+            payload = self._post(
+                contents,
+                TOOL_SCHEMAS if round_index == 0 else None,
+                system_instruction if round_index == 0 else None,
+            )
+
+            usage = payload.get("usageMetadata") or {}
+            if isinstance(usage, dict):
+                prompt_tokens += int(usage.get("promptTokenCount") or 0)
+                completion_tokens += int(usage.get("candidatesTokenCount") or 0)
+
+            text, calls = self._extract_tool_calls(payload)
+            model = payload.get("modelVersion") or model
+
+            if calls:
+                contents.append({"role": "model", "parts": [{"text": text}]})
+                for call in calls:
+                    tool_started = time.perf_counter()
+                    result, call_id = self._tool_result(session, call)
+                    duration_ms = int((time.perf_counter() - tool_started) * 1000)
+                    _log_tool_call(result, duration_ms)
+                    tool_results.append(result)
+
+                    contents.append(
+                        {
+                            "role": "function",
+                            "parts": [
+                                {
+                                    "functionResponse": {
+                                        "name": result.name,
+                                        "response": result.data,
+                                    }
+                                }
+                            ],
+                        }
+                    )
+
+                    if result.name == "request_human_handoff":
+                        return AgentRun(
+                            text="",
+                            tool_results=tool_results,
+                            model=model,
+                            latency_ms=int((time.perf_counter() - started) * 1000),
+                            prompt_tokens=prompt_tokens,
+                            completion_tokens=completion_tokens,
+                            handoff_reason=str(
+                                result.data.get("reason") or ""
+                            )
+                            or None,
+                        )
+                continue
+
+            return AgentRun(
+                text=text,
+                tool_results=tool_results,
+                model=model,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+            )
+
+        logger.warning(
+            "tool_round_limit model=%s max_rounds=%d",
+            self._model,
+            self._max_tool_rounds,
+        )
+        raise AgentError(
+            "max_tool_rounds",
+            f"exceeded {self._max_tool_rounds} tool rounds",
+        )
+
+
 def build_runner(
     settings: AISettings | None = None,
     *,
     limiter: DailyCallLimiter | None = None,
-) -> OpenRouterRunner:
-    """Build the production runner or fail with a precise configuration error."""
+) -> OpenRouterRunner | GeminiRunner:
+    """Build the production runner for the configured provider."""
 
     active = settings or ai_settings
+    provider = active.ai_provider or "openrouter"
+
+    if provider == "gemini":
+        missing = [
+            name
+            for name, value in (
+                ("GEMINI_API_KEY", active.gemini_api_key),
+                ("GEMINI_BASE_URL", active.gemini_base_url),
+                ("GEMINI_MODEL", active.gemini_model),
+                ("LLM_TIMEOUT_SECONDS", active.llm_timeout_seconds),
+                ("LLM_MAX_CALLS_PER_DAY", active.llm_max_calls_per_day),
+                ("LLM_MAX_TOOL_ROUNDS", active.llm_max_tool_rounds),
+            )
+            if value in (None, "")
+        ]
+        if missing:
+            raise AIConfigurationError(
+                "missing Phase 3 Gemini settings: " + ", ".join(missing)
+            )
+        return GeminiRunner(
+            api_key=str(active.gemini_api_key),
+            base_url=str(active.gemini_base_url),
+            model=str(active.gemini_model),
+            timeout_seconds=float(active.llm_timeout_seconds),
+            max_tool_rounds=int(active.llm_max_tool_rounds),
+            limiter=limiter
+            or default_limiter(int(active.llm_max_calls_per_day)),
+        )
+
+    # Default: OpenRouter
     missing = [
         name
         for name, value in (
@@ -478,6 +759,7 @@ __all__ = [
     "AgentRunner",
     "DailyCallLimiter",
     "DailyCapReached",
+    "GeminiRunner",
     "MAX_TOOL_ROUNDS",
     "OpenRouterRunner",
     "TRANSIENT_KINDS",

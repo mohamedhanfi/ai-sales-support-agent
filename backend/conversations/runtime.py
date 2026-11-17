@@ -24,15 +24,26 @@ PHASE2_REQUIREMENTS = (
     ("AI_JOB_MAX_ATTEMPTS", "ai_job_max_attempts"),
 )
 
-# Phase 3 values the worker needs to call the agent.
-PHASE3_REQUIREMENTS = (
-    ("OPENROUTER_API_KEY", "openrouter_api_key"),
-    ("OPENROUTER_BASE_URL", "openrouter_base_url"),
-    ("OPENROUTER_MODEL", "openrouter_model"),
+# Phase 3 shared values (used by both providers).
+PHASE3_SHARED_REQUIREMENTS = (
     ("LLM_TIMEOUT_SECONDS", "llm_timeout_seconds"),
     ("LLM_MAX_CALLS_PER_DAY", "llm_max_calls_per_day"),
     ("LLM_MAX_TOOL_ROUNDS", "llm_max_tool_rounds"),
     ("HISTORY_MESSAGE_LIMIT", "history_message_limit"),
+)
+
+# Phase 3 OpenRouter values.
+PHASE3_OPENROUTER_REQUIREMENTS = (
+    ("OPENROUTER_API_KEY", "openrouter_api_key"),
+    ("OPENROUTER_BASE_URL", "openrouter_base_url"),
+    ("OPENROUTER_MODEL", "openrouter_model"),
+)
+
+# Phase 3 Google Gemini values.
+PHASE3_GEMINI_REQUIREMENTS = (
+    ("GEMINI_API_KEY", "gemini_api_key"),
+    ("GEMINI_BASE_URL", "gemini_base_url"),
+    ("GEMINI_MODEL", "gemini_model"),
 )
 
 
@@ -59,9 +70,18 @@ def missing_worker_settings(
     for name, attribute in PHASE2_REQUIREMENTS:
         if getattr(backend_values, attribute, None) in (None, ""):
             missing.append(name)
-    for name, attribute in PHASE3_REQUIREMENTS:
+    for name, attribute in PHASE3_SHARED_REQUIREMENTS:
         if getattr(ai_values, attribute, None) in (None, ""):
             missing.append(name)
+    provider = ai_values.ai_provider or "openrouter"
+    if provider == "gemini":
+        for name, attribute in PHASE3_GEMINI_REQUIREMENTS:
+            if getattr(ai_values, attribute, None) in (None, ""):
+                missing.append(name)
+    else:
+        for name, attribute in PHASE3_OPENROUTER_REQUIREMENTS:
+            if getattr(ai_values, attribute, None) in (None, ""):
+                missing.append(name)
     return missing
 
 
@@ -97,7 +117,9 @@ def startup_maintenance(
 
 __all__ = [
     "PHASE2_REQUIREMENTS",
-    "PHASE3_REQUIREMENTS",
+    "PHASE3_SHARED_REQUIREMENTS",
+    "PHASE3_OPENROUTER_REQUIREMENTS",
+    "PHASE3_GEMINI_REQUIREMENTS",
     "WorkerReadiness",
     "check_worker_readiness",
     "missing_worker_settings",
