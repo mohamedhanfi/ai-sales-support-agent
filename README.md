@@ -51,7 +51,22 @@ The API runs at `http://localhost:8000` and the dashboard at `http://localhost:3
 
 ### AI provider
 
-The agent calls OpenRouter's OpenAI-compatible chat-completions API directly with `httpx`. Set `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, and `OPENROUTER_MODEL` in `.env`. The worker starts with the API only when all Phase 2 and Phase 3 variables are set; otherwise the API logs one warning naming the missing variables and keeps serving without a worker.
+Two providers are supported behind the same interface; choose one with `AI_PROVIDER`.
+
+**OpenRouter (default):** set `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, and `OPENROUTER_MODEL` in `.env`.
+
+**Google Gemini:** set `AI_PROVIDER=gemini` and fill the Gemini block:
+
+```env
+AI_PROVIDER=gemini
+GEMINI_API_KEY=your-ai-studio-key
+GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+The Gemini path uses the native `generateContent` endpoint with function calling, sends the key in the `x-goog-api-key` header (not the URL), and enforces `LLM_MAX_CALLS_PER_DAY` the same way as OpenRouter. Only the selected provider's credentials are required; the app fails loudly with the missing variable names if one is absent.
+
+The worker starts with the API only when all Phase 2 and Phase 3 variables are set; otherwise the API logs one warning naming the missing variables and keeps serving without a worker.
 
 Free models have low request and daily limits, and their providers **may log prompts**. Keep real customer data out of tests, evals, and the playground.
 

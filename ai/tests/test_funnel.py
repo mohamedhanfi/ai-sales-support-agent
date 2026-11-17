@@ -270,6 +270,23 @@ def test_unknown_at_discovery_leaves_room_for_the_llm(catalog: Session) -> None:
     assert resolve(catalog, "مش عارف", FunnelState(), "ar") is None
 
 
+def test_unmapped_free_text_at_discovery_goes_to_the_llm(
+    catalog: Session,
+) -> None:
+    # Regression: this used to re-print the category menu forever, which made
+    # the agent look dead because the model was never called.
+    assert (
+        resolve(catalog, "عايز منتجات ازيد بالوزن", FunnelState(), "ar") is None
+    )
+
+
+def test_greeting_at_discovery_shows_the_menu(catalog: Session) -> None:
+    greeting = turn(catalog, "السلام عليكم", FunnelState())
+
+    assert greeting.state.stage == "discover"
+    assert "اختار قسم" in greeting.reply
+
+
 @pytest.mark.parametrize(
     "text",
     [

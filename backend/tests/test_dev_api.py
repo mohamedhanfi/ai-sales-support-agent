@@ -82,19 +82,39 @@ def test_request_without_a_customer_message_is_rejected(
     assert error.value.status_code == 422
 
 
-def test_funnel_reply_is_code_driven_and_returns_state(
+def test_funnel_facts_are_rewritten_by_the_agent(
     session: Session,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from ai.agent import AgentRun
+    from ai.contract import FunnelState
+    from ai.funnel import resolve
+
+    turn = resolve(session, "عايز واي بروتين", FunnelState(), "ar")
+    assert turn is not None
+    seen: dict[str, str] = {}
+
+    class FakeRunner:
+        def run(self, messages, session):
+            seen["system"] = messages[0]["content"]
+            return AgentRun(text=f"أهلاً!\n{turn.reply}")
+
+    monkeypatch.setattr(
+        "ai.service.build_runner", lambda *args, **kwargs: FakeRunner()
+    )
+
     body = dev_reply(
         payload(("customer", "عايز واي بروتين")),
         session=session,
     )
 
     assert body["action"] == "reply"
-    assert body["llm_called"] is False
-    assert body["stage"] == "discover"
+    assert body["llm_called"] is True
+    assert body["stage"] == turn.stage
     assert body["funnel_state"]["category_key"] == "whey_protein"
     assert body["funnel_state"]["last_options"] == [{"kind": "budget"}]
+    assert turn.reply in body["text"]
+    assert turn.reply in seen["system"]
 
 
 def test_pre_router_handoff_needs_no_api_key(session: Session) -> None:

@@ -21,7 +21,8 @@ from database.search.synonyms import get_synonyms
 NAME_WEIGHT = 3
 BRAND_CATEGORY_WEIGHT = 2
 DEFAULT_LIMIT = 5
-MAX_LIMIT = 10
+# Mirrored by ``ai.tools.base.HARD_LIMIT``; a test keeps the two in sync.
+MAX_LIMIT = 15
 _CENTS = Decimal("0.01")
 
 
@@ -74,6 +75,16 @@ class ProductPage:
     items: tuple[ProductResult, ...]
     total: int
     offset: int = 0
+    # True when every match for the query matched every search token, so the
+    # tool can report ``match_mode`` without guessing from one page.
+    matched_all_tokens: bool = False
+
+
+@dataclass(frozen=True)
+class BrandPage:
+    items: tuple[BrandSummary, ...]
+    total: int
+    offset: int = 0
 
 
 @dataclass(frozen=True)
@@ -104,6 +115,24 @@ def _to_decimal(value: object) -> Decimal | None:
         return Decimal(str(value)).quantize(_CENTS, rounding=ROUND_HALF_UP)
     except (InvalidOperation, ValueError):
         return None
+
+
+def parse_budget(value: object) -> Decimal | None:
+    """Parse an optional maximum price, rejecting junk instead of ignoring it.
+
+    A ``None`` budget means "no filter". Anything else must be a positive,
+    finite number: silently treating an invalid budget as ``None`` would drop
+    the filter and return unrelated products, which is worse than an error.
+    """
+
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("max_price must be a positive number")
+    parsed = _to_decimal(value)
+    if parsed is None or not parsed.is_finite() or parsed <= 0:
+        raise ValueError("max_price must be a positive number")
+    return parsed
 
 
 def _variant_result(variant: ProductVariant) -> VariantResult:
@@ -151,8 +180,12 @@ def _search_sql(
     category_key: str | None,
     subtype: str | None,
     max_price: Decimal | int | float | str | None,
-) -> tuple[str, dict[str, object]] | None:
-    """Build the ranked inner SELECT, or ``None`` when the query has no tokens."""
+) -> tuple[str, dict[str, object], int] | None:
+    """Build the ranked inner SELECT.
+
+    Returns the SQL, its parameters and the number of query tokens that can
+    actually be matched, or ``None`` when the query has no usable tokens.
+    """
 
     tokens = tokenize(query)
     if not tokens:
@@ -194,7 +227,7 @@ def _search_sql(
         params["subtype"] = f'%"{escape_like(subtype)}"%'
         filters.append("CAST(p.subtypes AS TEXT) LIKE :subtype ESCAPE '\\'")
     if max_price is not None:
-        parsed_max = _to_decimal(max_price)
+        parsed_max = parse_budget(max_price)
         if parsed_max is not None:
             params["max_price"] = parsed_max
             filters.append(
@@ -214,7 +247,7 @@ def _search_sql(
         FROM products p
         WHERE p.is_active = 1{filter_sql}
     """
-    return inner, params
+    return inner, params, len(score_parts)
 
 
 def _bind_search(statement, params: dict[str, object]):
@@ -284,7 +317,7 @@ def search_products(
     )
     if built is None:
         return []
-    inner, params = built
+    inner, params, _token_count = built
     statement = _bind_search(
         text(
             f"""
@@ -323,19 +356,36 @@ def search_products_page(
         subtype=subtype,
         max_price=max_price,
     )
-    if built is None or limit == 0:
+    if built is None:
         return ProductPage(items=(), total=0, offset=offset)
-    inner, params = built
+    inner, params, token_count = built
 
+    # Count every match, and how many of them matched all query tokens. The
+    # second number is what the tool reports as ``match_mode``: a single page
+    # cannot answer that question for the whole result set.
     count_statement = _bind_search(
         text(
-            f"SELECT COUNT(*) AS total FROM ({inner}) AS ranked WHERE score > 0"
+            f"""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(
+                       CASE WHEN matched_tokens >= :required_tokens
+                            THEN 1 ELSE 0 END
+                   ), 0) AS full_matches
+            FROM ({inner}) AS ranked
+            WHERE score > 0
+            """
         ),
         params,
     )
-    total = int(session.scalar(count_statement, params) or 0)
+    total_row = session.execute(
+        count_statement,
+        {**params, "required_tokens": token_count},
+    ).one()
+    total = int(total_row[0] or 0)
+    full_matches = int(total_row[1] or 0)
     if total == 0:
         return ProductPage(items=(), total=0, offset=offset)
+    matched_all_tokens = token_count > 0 and full_matches >= total
 
     statement = _bind_search(
         text(
@@ -356,6 +406,7 @@ def search_products_page(
         items=tuple(_hydrate(session, rows)),
         total=total,
         offset=offset,
+        matched_all_tokens=matched_all_tokens,
     )
 
 
@@ -388,19 +439,9 @@ def list_categories(session: Session) -> tuple[CategorySummary, ...]:
     return tuple(summaries)
 
 
-def list_brands(
-    session: Session,
-    *,
-    category_key: str | None = None,
-    max_price: Decimal | int | float | str | None = None,
-) -> tuple[BrandSummary, ...]:
-    """Return brands with product and variant counts, biggest first.
+def _brand_statement(*, category_key: str | None, budget: Decimal | None):
+    """Grouped brand query shared by the full list and the paged version."""
 
-    ``max_price`` keeps only brands with at least one affordable active variant,
-    so the brand list never offers a brand the budget cannot reach.
-    """
-
-    budget = _to_decimal(max_price) if max_price is not None else None
     statement = (
         select(
             Product.brand_key,
@@ -412,10 +453,6 @@ def list_brands(
         .join(ProductVariant, ProductVariant.product_id == Product.id)
         .where(Product.is_active.is_(True), ProductVariant.is_active.is_(True))
         .group_by(Product.brand_key, Product.brand, Product.brand_en)
-        .order_by(
-            func.count(func.distinct(Product.id)).desc(),
-            Product.brand_key.asc(),
-        )
     )
     if category_key:
         statement = statement.where(Product.category_key == category_key)
@@ -423,17 +460,80 @@ def list_brands(
         statement = statement.where(
             ProductVariant.price.is_not(None), ProductVariant.price <= budget
         )
+    return statement
+
+
+def _brand_summary(row) -> BrandSummary:
+    brand_key, brand, brand_en, product_count, variant_count = row
+    return BrandSummary(
+        brand_key=brand_key,
+        brand=brand,
+        brand_en=brand_en,
+        product_count=int(product_count),
+        variant_count=int(variant_count),
+    )
+
+
+def list_brands(
+    session: Session,
+    *,
+    category_key: str | None = None,
+    max_price: Decimal | int | float | str | None = None,
+) -> tuple[BrandSummary, ...]:
+    """Return every brand with product and variant counts, biggest first.
+
+    ``max_price`` keeps only brands with at least one affordable active variant,
+    so the brand list never offers a brand the budget cannot reach.
+    """
+
+    statement = _brand_statement(
+        category_key=category_key,
+        budget=parse_budget(max_price),
+    ).order_by(
+        func.count(func.distinct(Product.id)).desc(),
+        Product.brand_key.asc(),
+    )
     return tuple(
-        BrandSummary(
-            brand_key=brand_key,
-            brand=brand,
-            brand_en=brand_en,
-            product_count=int(product_count),
-            variant_count=int(variant_count),
+        _brand_summary(row) for row in session.execute(statement).all()
+    )
+
+
+def list_brands_page(
+    session: Session,
+    *,
+    category_key: str | None = None,
+    max_price: Decimal | int | float | str | None = None,
+    offset: int = 0,
+    limit: int = DEFAULT_LIMIT,
+) -> BrandPage:
+    """Return one SQL-paged brand page plus the real total."""
+
+    limit = max(0, min(int(limit), MAX_LIMIT))
+    offset = max(0, int(offset))
+    base = _brand_statement(
+        category_key=category_key,
+        budget=parse_budget(max_price),
+    )
+    total = int(
+        session.scalar(select(func.count()).select_from(base.subquery())) or 0
+    )
+    if total == 0 or limit == 0:
+        return BrandPage(items=(), total=total, offset=offset)
+
+    statement = (
+        base.order_by(
+            func.count(func.distinct(Product.id)).desc(),
+            Product.brand_key.asc(),
         )
-        for brand_key, brand, brand_en, product_count, variant_count in (
-            session.execute(statement).all()
-        )
+        .offset(offset)
+        .limit(limit)
+    )
+    return BrandPage(
+        items=tuple(
+            _brand_summary(row) for row in session.execute(statement).all()
+        ),
+        total=total,
+        offset=offset,
     )
 
 
@@ -445,6 +545,7 @@ def _apply_product_filters(
     subtype: str | None,
     max_price: Decimal | None,
 ):
+    statement = statement.where(Product.is_active.is_(True))
     if category_key:
         statement = statement.where(Product.category_key == category_key)
     if brand_key:
@@ -482,7 +583,7 @@ def list_products(
 
     limit = max(0, min(int(limit), MAX_LIMIT))
     offset = max(0, int(offset))
-    budget = _to_decimal(max_price) if max_price is not None else None
+    budget = parse_budget(max_price)
 
     count_statement = _apply_product_filters(
         select(func.count(func.distinct(Product.id))).select_from(Product),
@@ -496,7 +597,7 @@ def list_products(
         return ProductPage(items=(), total=total, offset=offset)
 
     statement = _apply_product_filters(
-        select(Product).where(Product.is_active.is_(True)),
+        select(Product),
         category_key=category_key,
         brand_key=brand_key,
         subtype=subtype,
@@ -529,6 +630,9 @@ def get_product(session: Session, product_id: int) -> ProductResult | None:
         select(Product)
         .where(Product.id == product_id, Product.is_active.is_(True))
         .options(selectinload(Product.variants))
+        # Refresh an already-loaded instance so a variant added earlier in the
+        # same session is visible; otherwise the cached collection can be stale.
+        .execution_options(populate_existing=True)
     )
     if product is None:
         return None
@@ -548,7 +652,7 @@ def get_variants(
     *,
     max_price: Decimal | int | float | str | None = None,
 ) -> tuple[VariantResult, ...]:
-    budget = _to_decimal(max_price) if max_price is not None else None
+    budget = parse_budget(max_price)
     statement = (
         select(ProductVariant)
         .join(Product, Product.id == ProductVariant.product_id)
@@ -592,6 +696,7 @@ def get_details(session: Session, variant_id: int) -> VariantDetails | None:
 
 
 __all__ = [
+    "BrandPage",
     "BrandSummary",
     "CategorySummary",
     "DEFAULT_LIMIT",
@@ -606,8 +711,10 @@ __all__ = [
     "get_variants",
     "like_pattern",
     "list_brands",
+    "list_brands_page",
     "list_categories",
     "list_products",
+    "parse_budget",
     "search_products",
     "search_products_page",
 ]

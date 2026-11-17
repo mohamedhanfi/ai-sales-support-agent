@@ -1,16 +1,21 @@
 from decimal import Decimal
 
+import pytest
 from sqlalchemy.orm import Session
 
 from database.models import Product, ProductVariant
 from database.search import normalize
 from database.search.products import (
+    MAX_LIMIT,
     escape_like,
     get_details,
     get_variants,
     list_brands,
+    list_brands_page,
     list_products,
+    parse_budget,
     search_products,
+    search_products_page,
 )
 
 
@@ -189,7 +194,134 @@ def test_empty_and_unmatched_queries_return_nothing(session: Session) -> None:
 def test_limit_is_capped(session: Session) -> None:
     for index in range(20):
         _add_product(session, f"كرياتين منتج {index}", category_key="creatine")
-    assert len(search_products(session, "كرياتين", limit=999)) == 10
+    assert MAX_LIMIT == 15
+    assert len(search_products(session, "كرياتين", limit=999)) == MAX_LIMIT
+
+
+def test_list_products_defaults_to_five_and_caps_above_fifteen(
+    session: Session,
+) -> None:
+    for index in range(20):
+        _add_product(session, f"واي بروتين {index}")
+
+    default_page = list_products(session, category_key="whey_protein")
+    assert default_page.total == 20
+    assert len(default_page.items) == 5
+
+    fifteen = list_products(session, category_key="whey_protein", limit=15)
+    assert len(fifteen.items) == 15
+
+    capped = list_products(session, category_key="whey_protein", limit=999)
+    assert len(capped.items) == MAX_LIMIT
+
+
+def test_list_products_count_uses_the_same_active_filter(session: Session) -> None:
+    visible = _add_product(session, "منتج ظاهر", brand="Alpha", brand_key="alpha")
+    _add_product(
+        session,
+        "منتج مخفي",
+        brand="Alpha",
+        brand_key="alpha",
+        is_active=False,
+    )
+
+    for filters in (
+        {"brand_key": "alpha"},
+        {"category_key": "whey_protein"},
+        {"subtype": "whey"},
+    ):
+        page = list_products(session, **filters)
+        assert page.total == 1, filters
+        assert [item.product_id for item in page.items] == [visible.id], filters
+
+
+def test_search_pages_do_not_skip_or_duplicate_products(session: Session) -> None:
+    for index in range(12):
+        _add_product(session, f"كرياتين منتج {index}", category_key="creatine")
+
+    seen: list[int] = []
+    offset = 0
+    while True:
+        page = search_products_page(session, "كرياتين", offset=offset, limit=5)
+        assert page.total == 12
+        assert page.offset == offset
+        assert len(page.items) <= 5
+        seen.extend(item.product_id for item in page.items)
+        offset += len(page.items)
+        if offset >= page.total:
+            break
+
+    assert len(seen) == 12
+    assert len(set(seen)) == 12
+
+
+def test_search_page_marks_full_token_matches_from_the_whole_result_set(
+    session: Session,
+) -> None:
+    complete = _add_product(
+        session, "كرياتين مونوهيدرات", category_key="creatine"
+    )
+    _add_product(session, "كرياتين", category_key="creatine")
+
+    page = search_products_page(session, "كرياتين مونوهيدرات", limit=1)
+
+    assert page.total == 2
+    assert page.items[0].product_id == complete.id
+    # One page holds only the complete match; the other row still misses a
+    # token, so the result set is not an all-token match.
+    assert page.matched_all_tokens is False
+
+    single = search_products_page(session, "مونوهيدرات")
+    assert single.total == 1
+    assert single.matched_all_tokens is True
+
+
+def test_brand_page_paginates_and_excludes_inactive_products(
+    session: Session,
+) -> None:
+    _add_product(session, "منتج أ", brand="Alpha", brand_key="alpha")
+    _add_product(session, "منتج ب", brand="Alpha", brand_key="alpha")
+    _add_product(session, "منتج ج", brand="Beta", brand_key="beta")
+    _add_product(session, "منتج د", brand="Gamma", brand_key="gamma")
+    _add_product(
+        session,
+        "منتج مخفي",
+        brand="Gamma",
+        brand_key="gamma",
+        is_active=False,
+    )
+
+    first = list_brands_page(session, limit=2)
+    second = list_brands_page(session, limit=2, offset=2)
+
+    assert first.total == 3
+    assert [(item.brand_key, item.product_count) for item in first.items] == [
+        ("alpha", 2),
+        ("beta", 1),
+    ]
+    assert [item.brand_key for item in second.items] == ["gamma"]
+    assert {item.brand_key for item in first.items}.isdisjoint(
+        {item.brand_key for item in second.items}
+    )
+
+
+def test_parse_budget_rejects_invalid_values() -> None:
+    assert parse_budget(None) is None
+    assert parse_budget("1500") == Decimal("1500.00")
+    assert parse_budget(Decimal("0.005")) == Decimal("0.01")
+
+    for value in (True, 0, -5, "abc", "", float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            parse_budget(value)
+
+
+def test_invalid_budget_is_rejected_not_ignored(session: Session) -> None:
+    _add_product(session, "كرياتين مونوهيدرات", category_key="creatine")
+
+    with pytest.raises(ValueError):
+        search_products(session, "كرياتين", max_price="cheap")
+    with pytest.raises(ValueError):
+        list_products(session, category_key="creatine", max_price="cheap")
 
 
 def test_like_wildcards_are_escaped() -> None:

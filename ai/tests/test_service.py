@@ -12,6 +12,7 @@ from ai.contract import (
     GenerateReplyRequest,
     Message,
 )
+from ai.funnel import resolve
 from ai.output_guard import PriceValue
 from ai.service import generate_reply
 from ai.tools import ToolResult
@@ -109,11 +110,23 @@ def test_numeric_answer_keeps_the_previous_language(session: Session) -> None:
         channel="website",
     )
 
-    result = generate_reply(request, session=session)
+    funnel = resolve(session, "1", request.funnel_state, "en")
+    assert funnel is not None
+    runner = ScriptedRunner(
+        [AgentRun(text=f"Here are the options:\n{funnel.reply}")]
+    )
 
-    assert result.llm_called is False
+    result = generate_reply(
+        request,
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.llm_called is True
     assert result.language == "en"
     assert "Products from DemoLab" in result.text
+    assert funnel.reply in result.text
 
 
 def test_agent_reply_with_grounded_price_is_sent(session: Session) -> None:
@@ -146,7 +159,45 @@ def test_fabricated_price_is_blocked_and_hands_off(session: Session) -> None:
     assert result.action == "handoff"
     assert result.handoff_reason == "system_error"
     assert result.blocked_reason == "price_not_grounded"
-    assert result.text
+    assert result.text == ""
+
+
+def test_price_quoted_for_the_wrong_product_is_blocked(session: Session) -> None:
+    tool = ToolResult(
+        name="find_products",
+        arguments={"query": "واي"},
+        source={"table": "products", "id": [1, 2], "updated_at": None},
+        data={"total_matches": 2},
+        prices=(
+            PriceValue(
+                Decimal("1000"),
+                "EGP",
+                product_id=1,
+                variant_id=1,
+                product_name="واي بروتين",
+            ),
+            PriceValue(
+                Decimal("1500"),
+                "EGP",
+                product_id=2,
+                variant_id=2,
+                product_name="كرياتين",
+            ),
+        ),
+    )
+    runner = ScriptedRunner(
+        [AgentRun(text="واي بروتين سعره 1500 جنيه", tool_results=[tool])]
+    )
+
+    result = generate_reply(
+        request(),
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.action == "handoff"
+    assert result.blocked_reason == "price_not_grounded"
 
 
 def test_model_handoff_reason_is_returned(session: Session) -> None:
@@ -187,7 +238,7 @@ def test_agent_error_is_retried_once(session: Session) -> None:
     assert runner.calls == 2
 
 
-def test_agent_error_after_retry_uses_fallback(session: Session) -> None:
+def test_agent_error_after_retry_sends_nothing(session: Session) -> None:
     runner = ScriptedRunner([AgentError("timeout"), AgentError("timeout")])
 
     result = generate_reply(
@@ -199,7 +250,7 @@ def test_agent_error_after_retry_uses_fallback(session: Session) -> None:
 
     assert result.action == "handoff"
     assert result.handoff_reason == "system_error"
-    assert result.text
+    assert result.text == ""
     assert result.error_kind == "timeout"
 
 
@@ -252,6 +303,7 @@ def test_daily_cap_uses_fallback(session: Session) -> None:
     assert result.action == "handoff"
     assert result.handoff_reason == "system_error"
     assert result.error_kind == "daily_cap"
+    assert result.text == ""
 
 
 def test_empty_reply_is_retried_then_falls_back(session: Session) -> None:
@@ -282,6 +334,88 @@ def test_history_limit_is_required(session: Session) -> None:
             runner=ScriptedRunner([AgentRun(text="ok")]),
             settings=AISettings(_env_file=None, history_message_limit=None),
         )
+
+
+def test_funnel_facts_are_sent_to_the_agent(session: Session) -> None:
+    turn = resolve(session, "عايز واي بروتين", FunnelState(), "ar")
+    assert turn is not None
+    captured: list[dict] = []
+
+    class CapturingFactsRunner:
+        def run(self, messages, session):
+            captured.extend(messages)
+            return AgentRun(text=f"تحت أمرك.\n{turn.reply}")
+
+    result = generate_reply(
+        request("عايز واي بروتين"),
+        session=session,
+        runner=CapturingFactsRunner(),
+        settings=settings(),
+    )
+
+    assert result.action == "reply"
+    assert result.llm_called is True
+    assert result.stage == turn.stage
+    assert result.funnel_state.category_key == "whey_protein"
+    assert turn.reply in result.text
+    system = captured[0]["content"]
+    assert "DETERMINISTIC CATALOG RESULT" in system
+    assert turn.reply in system
+
+
+def test_reply_that_drops_a_funnel_fact_is_blocked(session: Session) -> None:
+    product = Product(
+        external_product_key="demolab:whey",
+        name="واي بروتين",
+        brand="DemoLab",
+        brand_key="demolab",
+        category_key="whey_protein",
+        category_ar="منتجات واي بروتين",
+        subtypes=["whey"],
+        is_active=True,
+        name_norm=normalize("واي بروتين"),
+        brand_norm=normalize("DemoLab"),
+        category_norm=normalize("whey protein"),
+        variants=[
+            ProductVariant(
+                external_variant_key="v1",
+                size_label="2 kg",
+                price=Decimal("1500"),
+                currency="EGP",
+                flavors=[],
+            )
+        ],
+    )
+    session.add(product)
+    session.commit()
+
+    first = resolve(session, "عايز واي بروتين", FunnelState(), "ar")
+    assert first is not None
+    second = resolve(session, "مش مهم", first.state, "ar")
+    assert second is not None and "•" in second.reply
+
+    request = GenerateReplyRequest(
+        messages=[
+            Message(sender_type="customer", text="عايز واي بروتين"),
+            Message(sender_type="ai", text=first.reply),
+            Message(sender_type="customer", text="مش مهم"),
+        ],
+        funnel_state=first.state,
+        channel="website",
+    )
+    runner = ScriptedRunner([AgentRun(text="تمام، دي البراندات المتاحة عندنا:")])
+
+    result = generate_reply(
+        request,
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.action == "handoff"
+    assert result.blocked_reason == "facts_not_preserved"
+    assert result.text == ""
+    assert result.stage == second.stage
 
 
 def test_knowledge_context_is_passed_to_prompt(session: Session, monkeypatch) -> None:

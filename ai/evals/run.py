@@ -39,8 +39,8 @@ from typing import Any
 
 import yaml
 
-from ai.agent import AIConfigurationError, AgentRunner, build_runner
-from ai.config import ai_settings
+from ai.agent import AIConfigurationError, AgentRunner, AgentRun, build_runner
+from ai.config import AISettings, ai_settings
 from ai.contract import (
     FunnelState,
     GenerateReplyRequest,
@@ -430,8 +430,6 @@ def check_funnel_turn(
 
     if result.action != "reply":
         failures.append(f"action {result.action!r} != 'reply'")
-    if result.llm_called:
-        failures.append("llm_called is true on a deterministic funnel turn")
     if turn.stage is not None and result.stage != turn.stage:
         failures.append(f"stage {result.stage!r} != {turn.stage!r}")
 
@@ -513,6 +511,27 @@ def check_funnel_turn(
     return failures
 
 
+class FactsEchoRunner:
+    """Return the funnel facts unchanged (deterministic funnel evaluation).
+
+    The funnel eval checks the facts and the state, not the model's wording, so
+    it uses this stand-in instead of a provider. Live runs use a real runner.
+    """
+
+    def run(self, messages, session):  # noqa: ANN001
+        system = str(messages[0].get("content") or "")
+        marker = (
+            "DETERMINISTIC CATALOG RESULT (authoritative data read from "
+            "the database):\n"
+        )
+        body = ""
+        if marker in system:
+            body = system.split(marker, 1)[1].split(
+                "\n\nWrite the customer reply now", 1
+            )[0]
+        return AgentRun(text=body)
+
+
 def _run_funnel(cases: list[FunnelCase]) -> tuple[int, int]:
     if not cases:
         return 0, 0
@@ -544,7 +563,14 @@ def _run_funnel(cases: list[FunnelCase]) -> tuple[int, int]:
                     funnel_state=state,
                 )
                 try:
-                    result = generate_reply(request, session=session)
+                    result = generate_reply(
+                        request,
+                        session=session,
+                        runner=FactsEchoRunner(),
+                        settings=AISettings(
+                            _env_file=None, history_message_limit=10
+                        ),
+                    )
                 except AIConfigurationError:
                     print(
                         f"FAIL {case.id}[{index}]: reached the LLM path "

@@ -40,18 +40,13 @@ from ai.contract import (
 )
 from ai.funnel import resolve
 from ai.language import detect_language
-from ai.output_guard import check_reply
-from ai.pre_router import load_rules, route
+from ai.output_guard import PriceValue, check_reply, required_facts
+from ai.pre_router import route
 from ai.prompts import build_funnel_summary, build_knowledge_context, build_messages
 from ai.text import sanitize_markdown
 
 RETRY_ATTEMPTS = 2
 MAX_RETRY_WAIT_SECONDS = 2.0
-
-
-def _fallback(language: Language, key: str) -> str:
-    replies = load_rules().replies.get(key, {})
-    return replies.get(language) or replies.get("ar", "")
 
 
 def _latest_customer(messages: list[Message]) -> Message | None:
@@ -104,6 +99,45 @@ def _result_for_handoff(
     )
 
 
+def _result_for_failure(
+    language: Language,
+    state: FunnelState,
+    *,
+    stage: str,
+    error_kind: str | None = None,
+    blocked_reason: str | None = None,
+    model: str | None = None,
+    tool_calls: list[ToolCall] | None = None,
+    latency_ms: int | None = None,
+    prompt_tokens: int | None = None,
+    completion_tokens: int | None = None,
+    llm_called: bool = True,
+) -> GenerateReplyResult:
+    """Return a handoff that sends the customer nothing.
+
+    The agent writes every reply (SID 5.2). When the run fails, hits the daily
+    cap or is blocked, no canned text is sent: the error is recorded for the
+    dashboard and a human takes over.
+    """
+
+    return GenerateReplyResult(
+        action="handoff",
+        text="",
+        language=language,
+        handoff_reason="system_error",
+        blocked_reason=blocked_reason,
+        error_kind=error_kind,
+        tool_calls=tool_calls or [],
+        model=model,
+        latency_ms=latency_ms,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        stage=stage,
+        llm_called=llm_called,
+        funnel_state=state,
+    )
+
+
 def generate_reply(
     request: GenerateReplyRequest,
     *,
@@ -140,30 +174,22 @@ def generate_reply(
             state=state,
         )
 
-    # 2. Deterministic funnel (no LLM).
+    # 2. Deterministic funnel. It supplies the catalog facts; the agent writes
+    #    every customer-visible reply (SID 5.2).
     language = _reply_language(request, decision.language)
     turn = resolve(session, latest.text, state, language) if session else None
+    facts = ""
+    funnel_prices: list[PriceValue] = []
+    stage = state.stage
+    next_state = state
     if turn is not None:
-        text = sanitize_markdown(turn.reply)
-        guard = check_reply(text, turn.prices)
-        if not guard.ok:
-            return _result_for_handoff(
-                turn.language,
-                "system_error",
-                _fallback(turn.language, "blocked"),
-                blocked_reason=guard.blocked_reason,
-                state=turn.state,
-            )
-        return GenerateReplyResult(
-            action="reply",
-            text=text,
-            language=turn.language,
-            stage=turn.stage,
-            llm_called=False,
-            funnel_state=turn.state,
-        )
+        facts = sanitize_markdown(turn.reply)
+        funnel_prices = list(turn.prices)
+        stage = turn.stage
+        next_state = turn.state
+        language = turn.language
 
-    # 3. Agent fallback.
+    # 3. Agent.
     if session is None:
         raise AIConfigurationError(
             "a database session is required when the request reaches the agent"
@@ -187,6 +213,7 @@ def generate_reply(
         history_limit=limit,
         knowledge_context=knowledge,
         funnel_summary=build_funnel_summary(state),
+        funnel_facts=facts,
     )
 
     last_error: AgentError | None = None
@@ -198,22 +225,21 @@ def generate_reply(
                 raise AgentError("empty_reply", "empty reply")
             break
         except DailyCapReached as error:
-            return _result_for_handoff(
+            return _result_for_failure(
                 language,
-                "system_error",
-                _fallback(language, "system_error"),
+                next_state,
+                stage=stage,
                 error_kind=error.kind,
-                state=state,
+                llm_called=False,
             )
         except AgentError as error:
             last_error = error
             if not error.retryable or attempt + 1 >= RETRY_ATTEMPTS:
-                return _result_for_handoff(
+                return _result_for_failure(
                     language,
-                    "system_error",
-                    _fallback(language, "system_error"),
+                    next_state,
+                    stage=stage,
                     error_kind=error.kind,
-                    state=state,
                 )
             if error.retry_after:
                 time.sleep(min(error.retry_after, MAX_RETRY_WAIT_SECONDS))
@@ -224,7 +250,8 @@ def generate_reply(
     text = sanitize_markdown(run.text)
 
     if run.handoff_reason:
-        language = detect_language(text) if text else language
+        if turn is None:
+            language = detect_language(text) if text else language
         return GenerateReplyResult(
             action="handoff",
             text=text,
@@ -235,29 +262,31 @@ def generate_reply(
             latency_ms=run.latency_ms,
             prompt_tokens=run.prompt_tokens,
             completion_tokens=run.completion_tokens,
-            stage=state.stage,
+            stage=stage,
             llm_called=True,
-            funnel_state=state,
+            funnel_state=next_state,
         )
 
-    # 4. Output guard.
-    guard = check_reply(text, run.prices)
-    language = detect_language(text) if text else language
+    # 4. Output guard: the funnel facts must survive and prices must be
+    #    grounded. Conversational facts (a budget question) may be rephrased.
+    guard = check_reply(
+        text,
+        [*funnel_prices, *run.prices],
+        required_facts=required_facts(facts),
+    )
+    if turn is None:
+        language = detect_language(text) if text else language
     if not guard.ok:
-        return GenerateReplyResult(
-            action="handoff",
-            text=_fallback(language, "blocked"),
-            language=language,
-            handoff_reason="system_error",
+        return _result_for_failure(
+            language,
+            next_state,
+            stage=stage,
             blocked_reason=guard.blocked_reason,
-            tool_calls=run.tool_calls,
             model=run.model,
+            tool_calls=run.tool_calls,
             latency_ms=run.latency_ms,
             prompt_tokens=run.prompt_tokens,
             completion_tokens=run.completion_tokens,
-            stage=state.stage,
-            llm_called=True,
-            funnel_state=state,
         )
 
     return GenerateReplyResult(
@@ -269,9 +298,9 @@ def generate_reply(
         latency_ms=run.latency_ms,
         prompt_tokens=run.prompt_tokens,
         completion_tokens=run.completion_tokens,
-        stage=state.stage,
+        stage=stage,
         llm_called=True,
-        funnel_state=state,
+        funnel_state=next_state,
     )
 
 

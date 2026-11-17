@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from ai.output_guard import PriceValue, check_reply, extract_prices
+from ai.output_guard import PriceValue, check_reply, extract_prices, required_facts
 
 
 def price(amount: str, currency: str = "EGP") -> PriceValue:
@@ -113,3 +113,209 @@ def test_negated_medical_claim_is_not_blocked() -> None:
 
 def test_word_containing_cure_is_not_a_claim() -> None:
     assert check_reply("Keep the product secure.", []).ok
+
+
+def named(
+    amount: str,
+    product_name: str,
+    *,
+    product_id: int = 1,
+    variant_id: int = 1,
+) -> PriceValue:
+    return PriceValue(
+        amount=Decimal(amount),
+        currency="EGP",
+        product_id=product_id,
+        variant_id=variant_id,
+        product_name=product_name,
+    )
+
+
+def test_price_quoted_for_the_wrong_named_product_is_blocked() -> None:
+    prices = [
+        named("1000", "واي بروتين", product_id=1, variant_id=1),
+        named("1500", "كرياتين", product_id=2, variant_id=2),
+    ]
+
+    assert not check_reply("واي بروتين سعره 1500 جنيه", prices).ok
+    assert check_reply("واي بروتين سعره 1000 جنيه", prices).ok
+    assert check_reply("كرياتين سعره 1500 جنيه", prices).ok
+
+
+def test_association_is_per_line() -> None:
+    prices = [
+        named("1000", "واي بروتين", product_id=1, variant_id=1),
+        named("1500", "كرياتين", product_id=2, variant_id=2),
+    ]
+
+    correct = "• واي بروتين — 1000 جنيه\n• كرياتين — 1500 جنيه"
+    swapped = "• واي بروتين — 1500 جنيه\n• كرياتين — 1000 جنيه"
+
+    assert check_reply(correct, prices).ok
+    assert not check_reply(swapped, prices).ok
+
+
+def test_price_without_a_named_product_falls_back_to_grounding() -> None:
+    prices = [
+        named("1000", "واي بروتين", product_id=1, variant_id=1),
+        named("1500", "كرياتين", product_id=2, variant_id=2),
+    ]
+
+    assert check_reply("سعر المنتج ده 1500 جنيه", prices).ok
+    assert not check_reply("سعر المنتج ده 2000 جنيه", prices).ok
+
+
+def test_short_product_names_are_not_used_for_association() -> None:
+    # Documented limitation: a very short name (under four normalized
+    # characters) is too ambiguous to associate by proximity, so the guard
+    # falls back to plain grounding for that line.
+    prices = [
+        named("1000", "2X", product_id=1, variant_id=1),
+        named("1500", "كرياتين", product_id=2, variant_id=2),
+    ]
+
+    assert check_reply("2X سعره 1500 جنيه", prices).ok
+
+
+def test_decimal_prices_keep_cent_precision() -> None:
+    prices = [named("1000.50", "واي بروتين")]
+
+    assert check_reply("واي بروتين سعره 1000.50 جنيه", prices).ok
+    assert not check_reply("واي بروتين سعره 1000.51 جنيه", prices).ok
+
+
+def test_missing_price_is_never_treated_as_zero() -> None:
+    missing = PriceValue(
+        amount=None,  # type: ignore[arg-type]
+        currency="EGP",
+        product_name="واي بروتين",
+    )
+    decision = check_reply("واي بروتين سعره 0 جنيه", [missing])
+    assert not decision.ok
+    assert decision.blocked_reason == "price_not_grounded"
+
+
+BRANDS_FACTS = """البراندات الموجودة في منتجات واي بروتين:
+• 1. ريد ريكس — 5 منتج
+• 2. ماسل ادد — 4 منتج
+• 3. ماسل سيد — 4 منتج
+بعرض 1-3 من 3 براند.
+اختار رقم."""
+
+DETAILS_FACTS = """تفاصيل بروتين ايزوليت بيف ريدريكس:
+• المقاس: 2 كجم
+• السعر: 3,190 EGP
+• الوصف: بروتين بيف ايزوليت من ريدريكس في عبوة ٢ كيلو.
+• تحذيرات: للبالغين فوق ١٨ سنة.
+• الرابط: https://example.test/products/بروتين-ايزوليت-بيف-2-كجم"""
+
+
+def test_option_rows_must_keep_their_names() -> None:
+    reply = "تمام، دي البراندات:\n• 1. ريد ريكس — 5 منتج\n• 2. ماسل ادد — 4 منتج"
+
+    decision = check_reply(
+        reply, required_facts=required_facts(BRANDS_FACTS)
+    )
+
+    assert not decision.ok
+    assert decision.blocked_reason == "facts_not_preserved"
+
+
+def test_option_rows_may_change_layout_and_plural() -> None:
+    reply = (
+        "تحت أمرك، البراندات المتاحة:\n"
+        "1. ريد ريكس: 5 منتجات\n"
+        "2. ماسل ادد: 4 منتجات\n"
+        "3. ماسل سيد: 4 منتجات"
+    )
+
+    assert check_reply(reply, required_facts=required_facts(BRANDS_FACTS)).ok
+
+
+def test_details_prose_may_be_rewritten_but_size_and_price_stay() -> None:
+    reply = (
+        "أهلاً بك. تفاصيل المنتج:\n"
+        "• بروتين ايزوليت بيف ريدريكس، المقاس: 2 كجم، السعر: 3,190 EGP\n"
+        "https://example.test/products/بروتين-ايزوليت-بيف-2-كجم\n"
+        "المنتج مناسب للبالغين، ولو عندك حالة صحية كلّم دكتورك."
+    )
+    prices = [
+        PriceValue(
+            amount=Decimal("3190"),
+            currency="EGP",
+            product_name="بروتين ايزوليت بيف ريدريكس",
+        )
+    ]
+
+    decision = check_reply(
+        reply, prices, required_facts=required_facts(DETAILS_FACTS)
+    )
+
+    assert decision.ok
+
+
+def test_unit_and_currency_aliases_keep_the_same_fact() -> None:
+    reply = "• بروتين ايزوليت بيف ريدريكس — 2 كيلو — 3190 جنيه"
+    prices = [
+        PriceValue(
+            amount=Decimal("3190"),
+            currency="EGP",
+            product_name="بروتين ايزوليت بيف ريدريكس",
+        )
+    ]
+
+    decision = check_reply(
+        reply, prices, required_facts=required_facts(DETAILS_FACTS)
+    )
+
+    assert decision.ok
+
+
+def test_variant_row_keeps_its_size_and_price() -> None:
+    facts = (
+        "المقاسات المتاحة من واي بروتين:\n"
+        "• 1. واي بروتين انترا برو — 30 جرعة | 1 كيلو — 1,490 EGP"
+    )
+    prices = [
+        PriceValue(
+            amount=Decimal("1490"),
+            currency="EGP",
+            product_name="واي بروتين انترا برو",
+        )
+    ]
+
+    good = "• 1. واي بروتين انترا برو — 30 جرعة | 1 كيلو — 1,490 EGP"
+    assert check_reply(good, prices, required_facts=required_facts(facts)).ok
+
+    dropped = "تحت أمرك، المقاسات موجودة."
+    decision = check_reply(dropped, prices, required_facts=required_facts(facts))
+    assert not decision.ok
+    assert decision.blocked_reason == "facts_not_preserved"
+
+
+def test_changed_size_is_blocked_even_when_the_link_still_has_it() -> None:
+    reply = (
+        "• بروتين ايزوليت بيف ريدريكس، المقاس: 1 كجم، السعر: 3,190 EGP\n"
+        "https://example.test/products/بروتين-ايزوليت-بيف-2-كجم"
+    )
+    prices = [
+        PriceValue(
+            amount=Decimal("3190"),
+            currency="EGP",
+            product_name="بروتين ايزوليت بيف ريدريكس",
+        )
+    ]
+
+    decision = check_reply(
+        reply, prices, required_facts=required_facts(DETAILS_FACTS)
+    )
+
+    assert not decision.ok
+    assert decision.blocked_reason == "facts_not_preserved"
+
+
+def test_budget_question_adds_no_required_fact() -> None:
+    facts = 'تمام — منتجات واي بروتين. ميزانيتك القصوى كام؟ اكتب رقم، أو "مش مهم".'
+
+    assert required_facts(facts) == ()
+    assert check_reply("عندنا واي بروتين، ميزانيتك كام؟").ok

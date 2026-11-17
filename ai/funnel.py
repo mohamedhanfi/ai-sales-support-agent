@@ -74,6 +74,31 @@ UNKNOWN = (
     "i dont know",
     "not sure",
 )
+GREETING = (
+    "السلام عليكم",
+    "سلام",
+    "اهلا",
+    "أهلا",
+    "هاي",
+    "ازيك",
+    "إزيك",
+    "صباح الخير",
+    "مساء الخير",
+    "hi",
+    "hello",
+    "good morning",
+    "good evening",
+)
+DISCOVERY_PROMPTS = (
+    "عندكم ايه",
+    "ايه عندكم",
+    "بتوفر ايه",
+    "بتوفروا ايه",
+    "بتعملوا ايه",
+    "what do you have",
+    "what do you sell",
+    "what products",
+)
 BUDGET_DECLINE = (
     "مش مهم",
     "مش مشكله",
@@ -205,6 +230,7 @@ def _prices_for(
     variants: tuple,
     *,
     product_id: int | None = None,
+    product_name: str | None = None,
 ) -> tuple[PriceValue, ...]:
     prices: list[PriceValue] = []
     for variant in variants:
@@ -216,6 +242,7 @@ def _prices_for(
                 currency=variant.currency,
                 product_id=product_id,
                 variant_id=variant.variant_id,
+                product_name=product_name,
             )
         )
     return tuple(prices)
@@ -337,6 +364,31 @@ def _is_back(text: str) -> bool:
 def _needs_llm(text: str) -> bool:
     normalized = normalize(text)
     return any(normalize(word) in normalized for word in LLM_HINTS)
+
+
+def _is_greeting(normalized: str) -> bool:
+    """Return whether a normalized turn is only a greeting."""
+
+    return _matches_phrase(normalized, GREETING)
+
+
+def _is_discovery_prompt(normalized: str) -> bool:
+    """Return whether a normalized turn only asks what the store sells."""
+
+    return _matches_phrase(normalized, DISCOVERY_PROMPTS)
+
+
+def _matches_phrase(normalized: str, phrases: tuple[str, ...]) -> bool:
+    for phrase in phrases:
+        needle = normalize(phrase)
+        if not needle:
+            continue
+        if needle.isascii():
+            if re.search(rf"(?<![a-z]){re.escape(needle)}(?![a-z])", normalized):
+                return True
+        elif needle in normalized:
+            return True
+    return False
 
 
 def parse_budget(text: str) -> Decimal | None:
@@ -532,6 +584,15 @@ def _discover(
         state.budget_max = float(budget)
         state.stage = "category"
         return _category_stage(session, state, "", language)
+
+    # A greeting, an open "what do you sell" turn or an empty turn shows the
+    # menu. Any other text the funnel cannot map to a stage action goes to the
+    # agent instead of re-printing the same menu (SID 5.2): a repeated list
+    # looks like a dead bot.
+    if normalized and not (
+        _is_greeting(normalized) or _is_discovery_prompt(normalized)
+    ):
+        return None
 
     categories = list_categories(session)
     state.last_options = [
@@ -854,7 +915,9 @@ def _product_stage(
             stage="details",
             language=language,
             prices=_prices_for(
-                (details.variant,), product_id=details.product.product_id
+                (details.variant,),
+                product_id=details.product.product_id,
+                product_name=details.product.name,
             ),
         )
 
@@ -866,7 +929,11 @@ def _product_stage(
             state=state,
             stage="product",
             language=language,
-            prices=_prices_for(variants, product_id=product.product_id),
+            prices=_prices_for(
+                variants,
+                product_id=product.product_id,
+                product_name=product.name,
+            ),
         )
     return None
 
@@ -915,7 +982,9 @@ def _details_stage(
         stage="details",
         language=language,
         prices=_prices_for(
-            (details.variant,), product_id=details.product.product_id
+            (details.variant,),
+            product_id=details.product.product_id,
+            product_name=details.product.name,
         ),
     )
 

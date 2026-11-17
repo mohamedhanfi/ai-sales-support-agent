@@ -196,7 +196,85 @@ def _log_tool_call(result: ToolResult, duration_ms: int) -> None:
     )
 
 
-class OpenRouterRunner:
+class _ToolLoop:
+    """Shared tool-call execution and daily-cap accounting.
+
+    Both providers run the same loop; only the wire format differs. Keeping the
+    call parsing and execution here means a provider cannot silently skip the
+    daily cap or lose the "report the error to the model" behaviour.
+    """
+
+    _limiter: DailyCallLimiter
+
+    @property
+    def remaining_calls(self) -> int:
+        return self._limiter.remaining
+
+    def _consume_call(self) -> None:
+        if not self._limiter.consume():
+            raise DailyCapReached()
+
+    def _tool_result(
+        self,
+        session: Session,
+        call: dict[str, Any],
+    ) -> tuple[ToolResult, str]:
+        """Execute one tool call, converting bad input into a tool result.
+
+        Arguments arrive as a JSON string on the OpenAI-compatible wire and as
+        an object on the Gemini wire; both are accepted.
+        """
+
+        call_id = str(call.get("id") or "")
+        try:
+            function = call["function"]
+            name = str(function["name"])
+            raw_arguments = function.get("arguments")
+        except (KeyError, TypeError):
+            return (
+                _failed_tool_result(
+                    "invalid_tool_call",
+                    {},
+                    "tool call is missing its function name",
+                ),
+                call_id,
+            )
+
+        if raw_arguments in (None, ""):
+            arguments: Any = {}
+        elif isinstance(raw_arguments, dict):
+            arguments = raw_arguments
+        else:
+            try:
+                arguments = json.loads(raw_arguments)
+            except (json.JSONDecodeError, TypeError):
+                return (
+                    _failed_tool_result(
+                        name,
+                        {"raw": str(raw_arguments)[:300]},
+                        "tool arguments are not valid JSON",
+                    ),
+                    call_id,
+                )
+        if not isinstance(arguments, dict):
+            return (
+                _failed_tool_result(
+                    name,
+                    {"raw": arguments},
+                    "tool arguments must be a JSON object",
+                ),
+                call_id,
+            )
+
+        try:
+            return execute_tool(session, name, arguments), call_id
+        except (ValueError, KeyError, TypeError) as error:
+            # Unknown tool name, missing/ill-typed argument, unknown handoff
+            # reason: report it to the model so it can correct itself.
+            return _failed_tool_result(name, arguments, str(error)), call_id
+
+
+class OpenRouterRunner(_ToolLoop):
     """OpenAI-compatible tool-calling loop against OpenRouter."""
 
     def __init__(
@@ -228,10 +306,6 @@ class OpenRouterRunner:
         self._limiter = limiter
         self._max_tool_rounds = max_tool_rounds
         self._client = client or httpx.Client(timeout=timeout_seconds)
-
-    @property
-    def remaining_calls(self) -> int:
-        return self._limiter.remaining
 
     def _post(self, conversation: list[dict[str, object]]) -> dict[str, Any]:
         try:
@@ -279,56 +353,6 @@ class OpenRouterRunner:
         if not isinstance(payload, dict):
             raise AgentError("error", "malformed model response")
         return payload
-
-    def _tool_result(
-        self,
-        session: Session,
-        call: dict[str, Any],
-    ) -> tuple[ToolResult, str]:
-        """Execute one tool call, converting bad input into a tool result."""
-
-        call_id = str(call.get("id") or "")
-        try:
-            function = call["function"]
-            name = str(function["name"])
-            raw_arguments = function.get("arguments") or "{}"
-        except (KeyError, TypeError):
-            return (
-                _failed_tool_result(
-                    "invalid_tool_call",
-                    {},
-                    "tool call is missing its function name",
-                ),
-                call_id,
-            )
-
-        try:
-            arguments = json.loads(raw_arguments)
-        except (json.JSONDecodeError, TypeError):
-            return (
-                _failed_tool_result(
-                    name,
-                    {"raw": str(raw_arguments)[:300]},
-                    "tool arguments are not valid JSON",
-                ),
-                call_id,
-            )
-        if not isinstance(arguments, dict):
-            return (
-                _failed_tool_result(
-                    name,
-                    {"raw": arguments},
-                    "tool arguments must be a JSON object",
-                ),
-                call_id,
-            )
-
-        try:
-            return execute_tool(session, name, arguments), call_id
-        except (ValueError, KeyError, TypeError) as error:
-            # Unknown tool name, missing/ill-typed argument, unknown handoff
-            # reason: report it to the model so it can correct itself.
-            return _failed_tool_result(name, arguments, str(error)), call_id
 
     def run(self, messages: list[dict[str, object]], session: Session) -> AgentRun:
         started = time.perf_counter()
@@ -435,12 +459,116 @@ class OpenRouterRunner:
         )
 
 
-class GeminiRunner:
-    """Google Gemini API runner (generateContent endpoint).
+_GEMINI_TYPES = frozenset(
+    {"STRING", "NUMBER", "INTEGER", "BOOLEAN", "ARRAY", "OBJECT"}
+)
+_GEMINI_SCHEMA_KEYS = (
+    "description",
+    "format",
+    "enum",
+    "title",
+    "default",
+    "example",
+    "pattern",
+    "minLength",
+    "maxLength",
+    "minimum",
+    "maximum",
+    "minItems",
+    "maxItems",
+)
 
-    Translates the OpenAI-style ``messages`` used internally into Gemini's
-    ``contents`` format, and translates Gemini tool-calling responses back
-    into ``ToolResult`` objects.
+
+def _gemini_schema(node: Any) -> dict[str, Any]:
+    """Convert a JSON-Schema fragment to Gemini's ``Schema`` subset.
+
+    Gemini accepts one type per schema, expressed as an uppercase enum, and
+    marks nullability with ``nullable``; it rejects JSON-Schema union types such
+    as ``["string", "null"]``. Unsupported keywords are dropped instead of being
+    forwarded, because one unknown key rejects the whole request.
+    """
+
+    if not isinstance(node, dict):
+        return {}
+
+    result: dict[str, Any] = {}
+    nullable = False
+    node_type = node.get("type")
+    if isinstance(node_type, list):
+        non_null = [item for item in node_type if item != "null"]
+        nullable = len(non_null) != len(node_type)
+        node_type = non_null[0] if non_null else None
+    if isinstance(node_type, str) and node_type.upper() in _GEMINI_TYPES:
+        result["type"] = node_type.upper()
+
+    for key in _GEMINI_SCHEMA_KEYS:
+        if key in node:
+            column = node[key]
+            result[key] = (
+                [str(value) for value in column]
+                if key == "enum" and isinstance(column, list)
+                else column
+            )
+
+    properties = node.get("properties")
+    if isinstance(properties, dict):
+        result["properties"] = {
+            str(name): _gemini_schema(value) for name, value in properties.items()
+        }
+    items = node.get("items")
+    if isinstance(items, dict):
+        result["items"] = _gemini_schema(items)
+    any_of = node.get("anyOf")
+    if isinstance(any_of, list):
+        result["anyOf"] = [_gemini_schema(value) for value in any_of]
+    required = node.get("required")
+    if isinstance(required, list):
+        result["required"] = [str(value) for value in required]
+
+    if nullable:
+        result["nullable"] = True
+    return result
+
+
+def _gemini_tool_declarations() -> list[dict[str, Any]]:
+    """Return the tool declarations Gemini expects, built from TOOL_SCHEMAS."""
+
+    declarations: list[dict[str, Any]] = []
+    for schema in TOOL_SCHEMAS:
+        function = schema.get("function") or {}
+        declarations.append(
+            {
+                "name": str(function.get("name") or ""),
+                "description": str(function.get("description") or ""),
+                "parameters": _gemini_schema(function.get("parameters") or {}),
+            }
+        )
+    return declarations
+
+
+def _json_safe(value: Any) -> Any:
+    """Round-trip a tool payload so it is plain JSON for a function response."""
+
+    try:
+        return json.loads(
+            json.dumps(value, ensure_ascii=False, default=str)
+        )
+    except (TypeError, ValueError):
+        return {"error": "tool result is not JSON serializable"}
+
+
+class GeminiRunner(_ToolLoop):
+    """Google Gemini runner over the native ``generateContent`` endpoint.
+
+    Gemini is not OpenAI-shaped, so this adapter does three translations:
+
+    * OpenAI-style ``messages`` become ``contents`` + ``systemInstruction``;
+    * JSON-Schema tool definitions become Gemini ``functionDeclarations``;
+    * ``functionCall`` parts become tool executions, and the results go back as
+      a ``user`` turn of ``functionResponse`` parts.
+
+    Everything else (daily cap, tool-result error reporting, retry semantics)
+    is shared with the OpenRouter runner.
     """
 
     def __init__(
@@ -450,6 +578,7 @@ class GeminiRunner:
         base_url: str,
         model: str,
         timeout_seconds: float,
+        limiter: DailyCallLimiter,
         max_tool_rounds: int = MAX_TOOL_ROUNDS,
         client: httpx.Client | None = None,
     ) -> None:
@@ -467,47 +596,41 @@ class GeminiRunner:
         self._api_key = api_key
         self._model = model
         self._timeout = timeout_seconds
+        self._limiter = limiter
         self._max_tool_rounds = max_tool_rounds
-        self._url = f"{base_url.rstrip('/')}/models/{model}:generateContent?key={api_key}"
+        # ``models/gemini-x`` and ``gemini-x`` are both accepted.
+        model_name = model.split("/")[-1]
+        self._url = (
+            f"{base_url.rstrip('/')}/models/{model_name}:generateContent"
+        )
         self._client = client or httpx.Client(timeout=timeout_seconds)
-
-    @property
-    def remaining_calls(self) -> int:
-        return 0  # Gemini cap is handled externally via LLM_MAX_CALLS_PER_DAY
 
     def _post(
         self,
         contents: list[dict[str, object]],
-        tools: list[dict[str, Any]] | None,
+        declarations: list[dict[str, Any]],
         system_instruction: str | None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "contents": contents,
             "generationConfig": {"temperature": 0.2},
+            # The API is stateless: tools and the system instruction must be
+            # sent on every round, not only the first one.
+            "tools": [{"functionDeclarations": declarations}],
+            "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
         }
         if system_instruction:
-            payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
-        if tools:
-            payload["tools"] = [
-                {
-                    "functionDeclarations": [
-                        {
-                            "name": t["function"]["name"],
-                            "description": t["function"]["description"],
-                            "parameters": t["function"]["parameters"],
-                        }
-                    ]
-                    for t in tools
-                }
-            ]
-            payload["toolConfig"] = {
-                "functionCallingConfig": {"mode": "AUTO"}
+            payload["systemInstruction"] = {
+                "parts": [{"text": system_instruction}]
             }
 
         try:
             response = self._client.post(
                 self._url,
-                headers={"Content-Type": "application/json"},
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": self._api_key,
+                },
                 json=payload,
                 timeout=self._timeout,
             )
@@ -518,16 +641,33 @@ class GeminiRunner:
 
         status = response.status_code
         if status == 429:
-            raise AgentError("rate_limit", "HTTP 429")
+            raise AgentError(
+                "rate_limit",
+                "HTTP 429",
+                retry_after=_retry_after(response),
+            )
         if status >= 500:
-            raise AgentError("server_error", f"HTTP {status}")
+            raise AgentError(
+                "server_error",
+                f"HTTP {status}",
+                retry_after=_retry_after(response),
+            )
         if status >= 400:
             raise AgentError("client_error", f"HTTP {status}")
 
         try:
-            return response.json()
+            payload = response.json()
         except ValueError as error:
             raise AgentError("error", "malformed model response") from error
+        if not isinstance(payload, dict):
+            raise AgentError("error", "malformed model response")
+        if payload.get("error"):
+            error = payload["error"]
+            message = (
+                error.get("message") if isinstance(error, dict) else str(error)
+            )
+            raise AgentError("client_error", str(message or "model error"))
+        return payload
 
     @staticmethod
     def _to_gemini_contents(
@@ -541,31 +681,44 @@ class GeminiRunner:
         for message in messages:
             role = str(message.get("role", "user"))
             content = message.get("content") or ""
-            tool_calls = message.get("tool_calls")
+            tool_calls = message.get("tool_calls") or []
 
             if role == "system":
                 system_instruction = str(content)
                 continue
 
-            gemini_role = "model" if role == "assistant" else "user"
-            parts: list[dict[str, object]] = [{"text": str(content)}]
+            parts: list[dict[str, object]] = []
+            if content:
+                parts.append({"text": str(content)})
 
-            if tool_calls:
-                # Turn assistant tool calls into Gemini functionCall parts.
-                for call in tool_calls or []:
+            if isinstance(tool_calls, list):
+                for call in tool_calls:
                     if not isinstance(call, dict):
                         continue
                     function = call.get("function") or {}
+                    arguments = function.get("arguments")
+                    if isinstance(arguments, str):
+                        try:
+                            arguments = json.loads(arguments)
+                        except (json.JSONDecodeError, TypeError):
+                            arguments = {}
                     parts.append(
                         {
                             "functionCall": {
                                 "name": str(function.get("name", "")),
-                                "args": function.get("arguments") or {},
+                                "args": arguments if isinstance(arguments, dict) else {},
                             }
                         }
                     )
 
-            contents.append({"role": gemini_role, "parts": parts})
+            if not parts:
+                continue
+            contents.append(
+                {
+                    "role": "model" if role == "assistant" else "user",
+                    "parts": parts,
+                }
+            )
 
         return contents, system_instruction
 
@@ -573,28 +726,35 @@ class GeminiRunner:
     def _extract_tool_calls(
         payload: dict[str, Any],
     ) -> tuple[str, list[dict[str, Any]]]:
-        """Extract text and tool calls from a Gemini response."""
+        """Extract visible text and tool calls from a Gemini response.
+
+        Thought parts (Gemini 2.5 reasoning summaries) are skipped: they are not
+        customer text and must never reach the reply.
+        """
 
         text = ""
         calls: list[dict[str, Any]] = []
 
         candidates = payload.get("candidates") or []
-        if not candidates:
+        if not candidates or not isinstance(candidates[0], dict):
             return text, calls
 
-        content = (candidates[0] or {}).get("content") or {}
+        content = candidates[0].get("content") or {}
         parts = content.get("parts") or []
         for part in parts:
-            if not isinstance(part, dict):
+            if not isinstance(part, dict) or part.get("thought"):
                 continue
             if "functionCall" in part:
-                fc = part["functionCall"]
+                function_call = part["functionCall"] or {}
+                arguments = function_call.get("args")
                 calls.append(
                     {
                         "id": f"call_{len(calls)}",
                         "function": {
-                            "name": str(fc.get("name", "")),
-                            "arguments": fc.get("args") or {},
+                            "name": str(function_call.get("name", "")),
+                            "arguments": (
+                                arguments if isinstance(arguments, dict) else {}
+                            ),
                         },
                     }
                 )
@@ -603,80 +763,128 @@ class GeminiRunner:
 
         return text, calls
 
+    @staticmethod
+    def _raw_model_parts(payload: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return the model content parts exactly as received.
+
+        Gemini 3 attaches an opaque ``thoughtSignature`` to every
+        ``functionCall`` part and rejects the follow-up request with HTTP 400
+        when that part comes back without it. Rebuilding the model turn from
+        the parsed call would drop the signature, so the parts are echoed back
+        verbatim. Thought parts are included too: they carry their own
+        signatures and never reach the customer text.
+        """
+
+        candidates = payload.get("candidates") or []
+        if not candidates or not isinstance(candidates[0], dict):
+            return []
+        content = candidates[0].get("content") or {}
+        parts = content.get("parts") or []
+        return [part for part in parts if isinstance(part, dict)]
+
     def run(
         self, messages: list[dict[str, object]], session: Session
     ) -> AgentRun:
         started = time.perf_counter()
         contents, system_instruction = self._to_gemini_contents(messages)
+        declarations = _gemini_tool_declarations()
         tool_results: list[ToolResult] = []
         prompt_tokens = 0
         completion_tokens = 0
         model = self._model
 
         for round_index in range(self._max_tool_rounds):
-            payload = self._post(
-                contents,
-                TOOL_SCHEMAS if round_index == 0 else None,
-                system_instruction if round_index == 0 else None,
+            self._consume_call()
+
+            logger.debug(
+                "llm_call provider=gemini model=%s round=%d contents=%d",
+                self._model,
+                round_index + 1,
+                len(contents),
             )
+            payload = self._post(contents, declarations, system_instruction)
 
             usage = payload.get("usageMetadata") or {}
             if isinstance(usage, dict):
                 prompt_tokens += int(usage.get("promptTokenCount") or 0)
-                completion_tokens += int(usage.get("candidatesTokenCount") or 0)
-
-            text, calls = self._extract_tool_calls(payload)
+                completion_tokens += int(
+                    usage.get("candidatesTokenCount") or 0
+                )
             model = payload.get("modelVersion") or model
 
-            if calls:
-                contents.append({"role": "model", "parts": [{"text": text}]})
-                for call in calls:
-                    tool_started = time.perf_counter()
-                    result, call_id = self._tool_result(session, call)
-                    duration_ms = int((time.perf_counter() - tool_started) * 1000)
-                    _log_tool_call(result, duration_ms)
-                    tool_results.append(result)
+            text, calls = self._extract_tool_calls(payload)
 
-                    contents.append(
+            if not calls:
+                return AgentRun(
+                    text=text,
+                    tool_results=tool_results,
+                    model=model,
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                )
+
+            # The model turn must carry the functionCall parts before the
+            # functionResponse turn, or the next request is rejected. The parts
+            # are echoed as received so Gemini 3 keeps its thought signatures.
+            raw_parts = self._raw_model_parts(payload)
+            if raw_parts:
+                contents.append({"role": "model", "parts": raw_parts})
+            else:
+                model_parts: list[dict[str, object]] = []
+                if text:
+                    model_parts.append({"text": text})
+                for call in calls:
+                    function = call.get("function") or {}
+                    model_parts.append(
                         {
-                            "role": "function",
-                            "parts": [
-                                {
-                                    "functionResponse": {
-                                        "name": result.name,
-                                        "response": result.data,
-                                    }
-                                }
-                            ],
+                            "functionCall": {
+                                "name": str(function.get("name", "")),
+                                "args": function.get("arguments") or {},
+                            }
                         }
                     )
+                contents.append({"role": "model", "parts": model_parts})
 
-                    if result.name == "request_human_handoff":
-                        return AgentRun(
-                            text="",
-                            tool_results=tool_results,
-                            model=model,
-                            latency_ms=int((time.perf_counter() - started) * 1000),
-                            prompt_tokens=prompt_tokens,
-                            completion_tokens=completion_tokens,
-                            handoff_reason=str(
-                                result.data.get("reason") or ""
-                            )
-                            or None,
-                        )
-                continue
+            response_parts: list[dict[str, object]] = []
+            handoff_reason: str | None = None
+            for call in calls:
+                tool_started = time.perf_counter()
+                result, _call_id = self._tool_result(session, call)
+                duration_ms = int(
+                    (time.perf_counter() - tool_started) * 1000
+                )
+                _log_tool_call(result, duration_ms)
+                tool_results.append(result)
+                response_parts.append(
+                    {
+                        "functionResponse": {
+                            "name": result.name,
+                            "response": _json_safe(result.data),
+                        }
+                    }
+                )
+                if result.name == "request_human_handoff" and not handoff_reason:
+                    handoff_reason = (
+                        str(result.data.get("reason") or "") or None
+                    )
+            # Gemini uses "user" for tool results; "function" is not a valid
+            # role on generateContent.
+            contents.append({"role": "user", "parts": response_parts})
 
-            return AgentRun(
-                text=text,
-                tool_results=tool_results,
-                model=model,
-                latency_ms=int((time.perf_counter() - started) * 1000),
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-            )
+            if handoff_reason:
+                return AgentRun(
+                    text=text,
+                    tool_results=tool_results,
+                    model=model,
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    handoff_reason=handoff_reason,
+                )
 
         logger.warning(
-            "tool_round_limit model=%s max_rounds=%d",
+            "tool_round_limit provider=gemini model=%s max_rounds=%d",
             self._model,
             self._max_tool_rounds,
         )
@@ -694,7 +902,12 @@ def build_runner(
     """Build the production runner for the configured provider."""
 
     active = settings or ai_settings
-    provider = active.ai_provider or "openrouter"
+    provider = (active.ai_provider or "openrouter").strip().lower()
+
+    if provider not in {"openrouter", "gemini"}:
+        raise AIConfigurationError(
+            "AI_PROVIDER must be 'openrouter' or 'gemini'"
+        )
 
     if provider == "gemini":
         missing = [

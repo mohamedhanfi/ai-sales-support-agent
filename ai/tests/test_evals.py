@@ -115,7 +115,6 @@ def test_funnel_turn_check_detects_wrong_stage_and_text() -> None:
     problems = check_funnel_turn(case, case.turns[0], result, None)
 
     assert any("stage" in problem for problem in problems)
-    assert any("llm_called" in problem for problem in problems)
     assert any("missing text" in problem for problem in problems)
 
 

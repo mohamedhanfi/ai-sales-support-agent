@@ -3,11 +3,22 @@
 Every AI reply passes through this pure function before it is sent:
 
 * every price mentioned in the reply must exist in that run's tool output;
-* disease-treatment or cure claims are blocked.
+* a disease-treatment or cure claim is blocked.
 
-The guard is intentionally conservative. It does not try to prove that a price
-belongs to the product named in the sentence; that known limitation is covered
-by the evaluation set's price-swap cases (SID 5.8).
+Price checking has two layers:
+
+1. **Grounding.** The amount (and currency, when the reply names one) must match
+   a price a tool returned in this run.
+2. **Association.** When the tool prices carry a product name, the guard finds
+   the product named closest to the number in the same line and requires the
+   price to belong to *that* product. This catches "product A costs 1500" when
+   1500 is product B's price and A costs 1000.
+
+Association is a line-level heuristic, not a proof: a reply that names no
+product near the number falls back to plain grounding, and a number far from
+every name is judged against all returned prices. The evaluation set still
+carries price-swap cases, and the long-term fix remains rendering prices from
+structured data instead of trusting free text (SID 5.8).
 """
 
 from __future__ import annotations
@@ -19,16 +30,43 @@ from decimal import Decimal, InvalidOperation
 from database.search.normalize import normalize, normalize_digits
 
 _AMOUNT_QUANTUM = Decimal("0.01")
+# Short names ("2 kg", "واي") are too ambiguous to associate by proximity.
+_MIN_PRODUCT_NAME_LENGTH = 4
+
+# Facts block parsing (agent writes every reply; see SID 5.2 and 5.8).
+_OPTION_ROW_RE = re.compile(r"^(\d+)\s*[.)\-]\s*(.+)$")
+_COUNT_RE = re.compile(r"\d+")
+_DATA_LABELS = frozenset(
+    normalize(label)
+    for label in ("المقاس", "السعر", "الوزن", "السعرات", "size", "price", "weight")
+)
+
 
 
 @dataclass(frozen=True)
 class PriceValue:
-    """A structured price returned by a tool."""
+    """A structured price returned by a tool.
+
+    ``product_name`` is set by the tools and lets the guard check that a quoted
+    price belongs to the product named next to it. It is optional so callers
+    that only know the amount keep working.
+    """
 
     amount: Decimal
     currency: str | None = None
     product_id: int | None = None
     variant_id: int | None = None
+    product_name: str | None = None
+
+
+@dataclass(frozen=True)
+class PriceClaim:
+    """One price candidate and where it appears in the reply."""
+
+    amount: Decimal
+    currency: str | None
+    start: int
+    end: int
 
 
 @dataclass(frozen=True)
@@ -188,13 +226,8 @@ def _number_positions(text: str) -> list[tuple[int, int, Decimal]]:
     return found
 
 
-def extract_prices(text: str) -> list[PriceValue]:
-    """Extract price candidates from a reply.
-
-    A candidate is a number next to a currency alias, or a number that follows
-    a price keyword. Quantities such as ``2 kg`` or ``3 scoops`` are ignored
-    because they are neither next to a currency nor after a price keyword.
-    """
+def _claims(text: str) -> list[PriceClaim]:
+    """Return every price candidate with its position in ``text``."""
 
     numbers = _number_positions(text)
     if not numbers:
@@ -207,8 +240,7 @@ def extract_prices(text: str) -> list[PriceValue]:
         for match in re.finditer(_alias_pattern(keyword), lowered):
             keyword_positions.append((match.start(), match.end()))
 
-    candidates: dict[tuple[Decimal, str | None], PriceValue] = {}
-
+    claims: list[PriceClaim] = []
     for start, end, amount in numbers:
         currency: str | None = None
         for alias_start, alias_end, code in alias_positions:
@@ -234,11 +266,300 @@ def extract_prices(text: str) -> list[PriceValue]:
             else:
                 continue
 
-        key = (amount, currency)
-        if key not in candidates:
-            candidates[key] = PriceValue(amount=amount, currency=currency)
+        claims.append(
+            PriceClaim(amount=amount, currency=currency, start=start, end=end)
+        )
 
-    return list(candidates.values())
+    return claims
+
+
+def extract_prices(text: str) -> list[PriceValue]:
+    """Extract price candidates from a reply.
+
+    A candidate is a number next to a currency alias, or a number that follows
+    a price keyword. Quantities such as ``2 kg`` or ``3 scoops`` are ignored
+    because they are neither next to a currency nor after a price keyword.
+    """
+
+    unique: dict[tuple[Decimal, str | None], PriceValue] = {}
+    for claim in _claims(text):
+        unique.setdefault(
+            (claim.amount, claim.currency),
+            PriceValue(amount=claim.amount, currency=claim.currency),
+        )
+    return list(unique.values())
+
+
+def _amount_key(price: PriceValue) -> Decimal | None:
+    try:
+        return price.amount.quantize(_AMOUNT_QUANTUM)
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _claim_matches(claim: PriceClaim, amount: Decimal, currency: str | None) -> bool:
+    if amount != claim.amount:
+        return False
+    if claim.currency is None or currency is None:
+        return True
+    return currency == claim.currency
+
+
+def _name_pattern(name: str) -> str:
+    """Whole-token pattern for a normalized product name."""
+
+    pattern = _alias_pattern(name)
+    if name[0].isdigit():
+        pattern = r"(?<![0-9])" + pattern
+    if name[-1].isdigit():
+        pattern += r"(?![0-9])"
+    return pattern
+
+
+def _line_bounds(text: str, start: int, end: int) -> tuple[int, int]:
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    if line_end == -1:
+        line_end = len(text)
+    return line_start, line_end
+
+
+def _claimed_product_name(
+    text: str,
+    claim: PriceClaim,
+    priced_names: tuple[str, ...],
+) -> str | None:
+    """Return the product name written closest to this claim on its line.
+
+    The comparison happens in normalized text so diacritics and Arabic letter
+    variants do not hide a name. The claim's offset is scaled into that
+    normalized string; the exact offset is irrelevant because only relative
+    distance within one line is used.
+    """
+
+    if not priced_names:
+        return None
+    line_start, line_end = _line_bounds(text, claim.start, claim.end)
+    segment = text[line_start:line_end]
+    if not segment.strip():
+        return None
+    segment_norm = normalize(segment)
+    if not segment_norm:
+        return None
+    ratio = len(segment_norm) / len(segment)
+    position = int((claim.start - line_start) * ratio)
+
+    best: tuple[int, int] | None = None
+    best_name: str | None = None
+    for name in priced_names:
+        for match in re.finditer(_name_pattern(name), segment_norm):
+            if match.start() <= position <= match.end():
+                distance = 0
+            else:
+                distance = min(
+                    abs(match.start() - position), abs(match.end() - position)
+                )
+            key = (distance, -len(name))
+            if best is None or key < best:
+                best = key
+                best_name = name
+    return best_name
+
+
+def _grounded(
+    text: str,
+    claim: PriceClaim,
+    prices: list[PriceValue],
+) -> bool:
+    priced_names = tuple(
+        sorted(
+            {
+                normalized
+                for price in prices
+                if price.product_name
+                and len(normalized := normalize(price.product_name))
+                >= _MIN_PRODUCT_NAME_LENGTH
+            }
+        )
+    )
+    claimed = _claimed_product_name(text, claim, priced_names)
+    if claimed is not None:
+        owners = [
+            price
+            for price in prices
+            if price.product_name and normalize(price.product_name) == claimed
+        ]
+        if owners:
+            return any(
+                amount is not None and _claim_matches(claim, amount, price.currency)
+                for price in owners
+                if (amount := _amount_key(price)) is not None
+            )
+    return any(
+        amount is not None and _claim_matches(claim, amount, price.currency)
+        for price in prices
+        if (amount := _amount_key(price)) is not None
+    )
+
+
+_URL_RE = re.compile(r"https?://\S+|www\.\S+")
+_DIGIT_LETTER_RE = re.compile(r"(?<=\d)(?=[^\W\d_])|(?<=[^\W\d_])(?=\d)")
+_THOUSANDS_RE = re.compile(r"(?<=\d)[,\u066c](?=\d)")
+
+# Unit and currency spellings that mean the same fact (SID 5.8).
+_UNIT_ALIASES: dict[str, str] = {}
+
+
+def _register_aliases(target: str, words: tuple[str, ...]) -> None:
+    for word in words:
+        normalized = normalize(word)
+        if normalized and " " not in normalized:
+            _UNIT_ALIASES[normalized] = target
+
+
+_register_aliases(
+    "kg",
+    ("كجم", "كيلو", "كيلوجرام", "كيلوغرام", "كيلوجرامات", "kg", "kgs", "kilo",
+     "kilos", "kilogram", "kilograms"),
+)
+_register_aliases("g", ("جم", "جرام", "جرامات", "g", "gram", "grams"))
+_register_aliases("mg", ("ملجم", "مليجرام", "mg"))
+_register_aliases("l", ("لتر", "liter", "litre", "liters", "litres", "l"))
+_register_aliases("ml", ("مل", "ml"))
+_register_aliases(
+    "serving", ("سكوب", "سكوبات", "مغرفة", "مغارف", "scoop", "scoops", "serving",
+                "servings")
+)
+_register_aliases(
+    "tablet", ("قرص", "أقراص", "اقراص", "tablet", "tablets", "tab", "tabs")
+)
+_register_aliases(
+    "capsule", ("كبسولة", "كبسولات", "capsule", "capsules", "cap", "caps")
+)
+for _alias, _code in CURRENCY_ALIASES.items():
+    _normalized_alias = normalize(_alias)
+    if len(_normalized_alias) > 1 and " " not in _normalized_alias:
+        _UNIT_ALIASES[_normalized_alias] = _code.lower()
+
+_FACT_UNIT_TOKENS = frozenset(_UNIT_ALIASES.values())
+
+
+def _fact_tokens(text: str) -> list[str]:
+    """Return normalized tokens with digits split from the words next to them.
+
+    ``normalize`` folds letters, digits and punctuation, so ``3,190 EGP`` and
+    ``3190 egp`` compare equal, and a unit or currency alias maps to one code
+    (``2 كيلو`` = ``2 كجم`` = ``2 kg``, ``جنيه`` = ``EGP``). Splitting ``2كجم``
+    into ``2`` + ``كجم`` lets the fact match with or without the space.
+    """
+
+    tokens = _DIGIT_LETTER_RE.sub(" ", normalize(_THOUSANDS_RE.sub("", text))).split()
+    return [_UNIT_ALIASES.get(token, token) for token in tokens]
+
+
+def _has_sequence(tokens: list[str], needle: list[str]) -> bool:
+    size = len(needle)
+    return any(
+        tokens[index : index + size] == needle
+        for index in range(len(tokens) - size + 1)
+    )
+
+
+def _facts_preserved(text: str, required_facts: tuple[str, ...]) -> bool:
+    """Return whether every authoritative catalog fact appears in ``text``.
+
+    Links are not searched: a URL repeats names and sizes as part of the
+    address, which would hide a wrong fact stated in the prose.
+    """
+
+    tokens = _fact_tokens(_URL_RE.sub(" ", text))
+    for fact in required_facts:
+        needle = _fact_tokens(fact)
+        if needle and not _has_sequence(tokens, needle):
+            return False
+    return True
+
+
+def _segment_fact(segment: str) -> str | None:
+    """Return the part of an option-row segment that must survive.
+
+    A size or a price is kept whole (``2 كجم``, ``3,190 EGP``); a bare count
+    keeps only its number, so ``5 منتج`` is not blocked when the agent writes
+    ``5 منتجات``.
+    """
+
+    normalized = normalize(segment)
+    if not normalized:
+        return None
+    tokens = normalized.split()
+    if any(_UNIT_ALIASES.get(token, token) in _FACT_UNIT_TOKENS for token in tokens):
+        # Return the raw segment: ``_fact_tokens`` removes thousands separators
+        # before normalizing, so ``1,490 EGP`` stays one amount, not ``1 490``.
+        return segment.strip()
+    amount = _COUNT_RE.search(normalized)
+    return amount.group(0) if amount else None
+
+
+def required_facts(facts: str) -> tuple[str, ...]:
+    """Return the catalog facts that the agent's reply must still contain.
+
+    Option rows (``• 3. اسم — 2 كجم — 3,190 EGP``) carry identity: the item
+    name and the size/price numbers must reappear. Data fields (size, price,
+    weight) keep their value. Prose fields (description, warnings, link) may be
+    rephrased, because the agent writes the reply; the guard protects the hard
+    data, not the wording. A conversational fact (a budget question) is not
+    listed at all.
+    """
+
+    required: list[str] = []
+    for raw in (facts or "").splitlines():
+        line = raw.strip()
+        if not line.startswith("•"):
+            continue
+        body = line[1:].strip()
+        row = _OPTION_ROW_RE.match(body)
+        if row is not None:
+            segments = [part.strip() for part in row.group(2).split("—")]
+            name = segments[0]
+            if name:
+                required.append(name)
+            for segment in segments[1:]:
+                fact = _segment_fact(segment)
+                if fact:
+                    required.append(fact)
+            continue
+        label, separator, value = body.partition(":")
+        if separator and normalize(label) in _DATA_LABELS:
+            value = value.strip()
+            if value:
+                required.append(value)
+    return tuple(required)
+
+
+def check_reply(
+    text: str,
+    tool_prices: list[PriceValue] | tuple[PriceValue, ...] = (),
+    required_facts: tuple[str, ...] = (),
+) -> GuardDecision:
+    """Return whether ``text`` is safe to send.
+
+    ``required_facts`` carries the authoritative catalog data (item names, sizes,
+    prices) that the model was asked to keep. When the reply drops or rewrites
+    one of them, it is blocked instead of guessed.
+    """
+
+    if _medical_claim(text):
+        return GuardDecision(ok=False, blocked_reason="medical_claim")
+
+    if required_facts and not _facts_preserved(text, required_facts):
+        return GuardDecision(ok=False, blocked_reason="facts_not_preserved")
+
+    prices = [price for price in tool_prices if price.amount is not None]
+    for claim in _claims(text):
+        if not _grounded(text, claim, prices):
+            return GuardDecision(ok=False, blocked_reason="price_not_grounded")
+
+    return GuardDecision(ok=True)
 
 
 def _medical_claim(text: str) -> bool:
@@ -256,40 +577,14 @@ def _medical_claim(text: str) -> bool:
     return False
 
 
-def check_reply(
-    text: str,
-    tool_prices: list[PriceValue] | tuple[PriceValue, ...] = (),
-) -> GuardDecision:
-    """Return whether ``text`` is safe to send."""
-
-    if _medical_claim(text):
-        return GuardDecision(ok=False, blocked_reason="medical_claim")
-
-    structured = {
-        (price.amount.quantize(_AMOUNT_QUANTUM), price.currency)
-        for price in tool_prices
-        if price.amount is not None
-    }
-
-    for candidate in extract_prices(text):
-        if candidate.currency is not None:
-            grounded = (candidate.amount, candidate.currency) in structured
-        else:
-            grounded = any(
-                amount == candidate.amount for amount, _currency in structured
-            )
-        if not grounded:
-            return GuardDecision(ok=False, blocked_reason="price_not_grounded")
-
-    return GuardDecision(ok=True)
-
-
 __all__ = [
     "CURRENCY_ALIASES",
     "GuardDecision",
     "MEDICAL_CLAIM_PATTERNS",
     "PRICE_KEYWORDS",
+    "PriceClaim",
     "PriceValue",
     "check_reply",
     "extract_prices",
+    "required_facts",
 ]
