@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +50,19 @@ class AISettings(BaseSettings):
     llm_max_calls_per_day: int | None = None
     history_message_limit: int | None = None
     llm_max_tool_rounds: int | None = None
+
+    @field_validator(
+        "llm_timeout_seconds",
+        "llm_max_calls_per_day",
+        "history_message_limit",
+        "llm_max_tool_rounds",
+        mode="before",
+    )
+    @classmethod
+    def _empty_to_none(cls, value):
+        if value == "":
+            return None
+        return value
 
 
 ai_settings = AISettings()
