@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { BoxIcon, ChartIcon, InboxIcon } from "@/components/icons";
-import { useDemoData } from "@/lib/demo-context";
+import { logout } from "@/lib/api";
+import { useAttention } from "@/lib/attention-context";
 import { demoStore, demoUser } from "@/lib/demo-data";
 
 const navigation = [
@@ -16,7 +17,20 @@ const navigation = [
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { attentionCount } = useDemoData();
+  const { count: attentionCount } = useAttention();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+    } catch {
+      // ignore; still redirect
+    } finally {
+      setLoggingOut(false);
+      window.location.href = "/login";
+    }
+  };
 
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`);
@@ -77,6 +91,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           <p className="mt-2 inline-flex rounded-full bg-warn-bg px-2 py-0.5 text-[11px] text-warn">
             بيانات تجريبية
           </p>
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="mt-3 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] text-ink transition-colors hover:bg-bg disabled:opacity-60"
+          >
+            {loggingOut ? "جارٍ الخروج..." : "تسجيل الخروج"}
+          </button>
         </div>
       </aside>
 
