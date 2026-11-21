@@ -42,6 +42,23 @@ class ConversationCreate(ConversationBase):
     customer_id: int
 
 
+class AiRunSummary(BaseModel):
+    id: int
+    status: str
+    model: str | None = None
+    stage: str | None = None
+    llm_called: bool = False
+    blocked_reason: str | None = None
+    error: str | None = None
+    latency_ms: int | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    tool_calls: str | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class ConversationResponse(ConversationBase):
     id: int
     customer_id: int
@@ -49,6 +66,10 @@ class ConversationResponse(ConversationBase):
     updated_at: datetime
     last_customer_message_at: datetime | None = None
     resolved_at: datetime | None = None
+    handoff_reason: HandoffReason | None = None
+    can_reply_free_form: bool = True
+    window_expires_at: datetime | None = None
+    ai_runs: list[AiRunSummary] = []
 
     model_config = {"from_attributes": True}
 
@@ -65,7 +86,7 @@ class MessageBase(BaseModel):
 
 
 class MessageCreate(MessageBase):
-    conversation_id: int
+    conversation_id: int | None = None
 
 
 class MessageResponse(MessageBase):
@@ -117,6 +138,9 @@ class ConversationListItem(BaseModel):
     status: ConversationStatus
     priority: str | None = None
     assigned_user_id: int | None = None
+    customer_name: str | None = None
+    last_message_preview: str | None = None
+    handoff_reason: HandoffReason | None = None
     started_at: datetime
     updated_at: datetime
     last_customer_message_at: datetime | None = None
