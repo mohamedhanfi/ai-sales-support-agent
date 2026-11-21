@@ -40,6 +40,8 @@ export interface Conversation {
   updatedAt: string;
   withinServiceWindow: boolean;
   messages: Message[];
+  lastMessagePreview?: string | null;
+  aiSources?: string[];
 }
 
 export interface Product {
