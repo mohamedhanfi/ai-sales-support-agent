@@ -23,10 +23,11 @@ export function ContextPane({
     );
   }
 
-  const sources = conversation.messages
-    .flatMap((message) => message.sources ?? [])
-    .reverse()
-    .slice(0, 4);
+  const sources = (conversation.aiSources && conversation.aiSources.length > 0
+    ? conversation.aiSources
+    : conversation.messages.flatMap((message) => message.sources ?? []))
+    .slice(-4)
+    .reverse();
 
   return (
     <aside className="flex w-full min-h-0 flex-col gap-5 overflow-y-auto border-s border-line bg-surface p-4 text-sm">
@@ -83,7 +84,7 @@ export function ContextPane({
       </div>
 
       <p className="mt-auto rounded-md bg-warn-bg px-2 py-1 text-[11px] text-warn">
-        كل البيانات في هذه الشاشة تجريبية.
+        المحادثات والردود من الخادم (المنتجات والتحليلات لا تزال تجريبية).
       </p>
     </aside>
   );
