@@ -1,24 +1,114 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ConversationList } from "@/components/inbox/ConversationList";
 import { ConversationPane } from "@/components/inbox/ConversationPane";
 import { ContextPane } from "@/components/inbox/ContextPane";
-import { health } from "@/lib/api";
-import { useDemoData } from "@/lib/demo-context";
-import type { ConversationStatus } from "@/lib/types";
+import {
+  health,
+  listConversations,
+  getMessages,
+  getConversation,
+  assignConversation as apiAssign,
+  returnToAi as apiReturnToAi,
+  resolveConversation as apiResolve,
+  sendHumanReply as apiSend,
+} from "@/lib/api";
+import { useAttention } from "@/lib/attention-context";
+import type {
+  Conversation,
+  ConversationStatus,
+  HandoffReason,
+  Message,
+  Priority,
+} from "@/lib/types";
+import type { BackendConversation, BackendMessage } from "@/lib/api";
+
+function extractAiSources(aiRuns: any[] | undefined): string[] {
+  if (!Array.isArray(aiRuns)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  // Most recent first.
+  for (const run of [...aiRuns].reverse()) {
+    let calls: any[] = [];
+    try {
+      calls = typeof run.tool_calls === "string"
+        ? JSON.parse(run.tool_calls)
+        : (run.tool_calls ?? []);
+    } catch {
+      calls = [];
+    }
+    if (!Array.isArray(calls)) continue;
+    for (const call of calls) {
+      const src = call?.source;
+      if (src && typeof src === "object") {
+        const table = src.table;
+        const id = src.id;
+        const label = table
+          ? (Array.isArray(id) ? `${table} #${id.join(", ")}` : `${table} #${id}`)
+          : (call.tool ?? "");
+        if (label && !seen.has(label)) {
+          seen.add(label);
+          out.push(label);
+        }
+      } else if (call?.tool) {
+        const label = String(call.tool);
+        if (!seen.has(label)) {
+          seen.add(label);
+          out.push(label);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function fmtDate(v: string | null | undefined): string {
+  if (!v) return "";
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return v;
+  try {
+    return d.toLocaleString();
+  } catch {
+    return v;
+  }
+}
+
+function toMessage(m: BackendMessage): Message {
+  return {
+    id: String(m.id),
+    sender: m.sender_type as Message["sender"],
+    text: m.content ?? "",
+    at: fmtDate(m.created_at),
+  };
+}
+
+function toConversation(
+  c: BackendConversation,
+  messages: BackendMessage[] = [],
+): Conversation {
+  return {
+    id: c.id,
+    customerName: c.customer_name ?? `عميل ${c.id}`,
+    channel: c.channel as Conversation["channel"],
+    customerRef: c.channel === "whatsapp" ? "واتساب" : "الموقع",
+    status: c.status as Conversation["status"],
+    priority: (c.priority ?? "NORMAL") as Priority,
+    handoffReason: (c.handoff_reason ?? null) as HandoffReason | null,
+    assignee: c.assigned_user_id ? String(c.assigned_user_id) : null,
+    updatedAt: fmtDate(c.updated_at),
+    withinServiceWindow: true,
+    messages: messages.map(toMessage),
+    lastMessagePreview: c.last_message_preview,
+  };
+}
 
 export function InboxView() {
-  const {
-    conversations,
-    attentionCount,
-    assignConversation,
-    returnToAi,
-    resolveConversation,
-    sendHumanReply,
-  } = useDemoData();
+  const { setCount } = useAttention();
 
+  const msgStore = useRef<Map<number, BackendMessage[]>>(new Map());
+  const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [filter, setFilter] = useState<ConversationStatus | "all">("all");
   const [query, setQuery] = useState("");
@@ -27,54 +117,193 @@ export function InboxView() {
     "checking",
   );
 
-  useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 350);
-    return () => clearTimeout(timer);
-  }, []);
+  const refreshList = useCallback(async () => {
+    try {
+      const rows = await listConversations(filter === "all" ? undefined : filter);
+      setConversations((prev) => {
+        const msgMap = msgStore.current;
+        const next = rows.map((r) => {
+          const conv = toConversation(r, msgMap.get(r.id) ?? []);
+          const prevConv = prev.find((p) => p.id === r.id);
+          if (prevConv?.aiSources) conv.aiSources = prevConv.aiSources;
+          return conv;
+        });
+        // Avoid needless re-renders that cause the UI to flicker.
+        const prevSig = prev
+          .map((c) => `${c.id}|${c.status}|${c.priority}|${c.handoffReason}|${c.updatedAt}|${c.messages.length}`)
+          .join(";");
+        const nextSig = next
+          .map((c) => `${c.id}|${c.status}|${c.priority}|${c.handoffReason}|${c.updatedAt}|${c.messages.length}`)
+          .join(";");
+        if (prevSig === nextSig && prev.length === next.length) {
+          return prev;
+        }
+        return next;
+      });
+      setApiStatus("online");
+      const attention = rows.filter(
+        (r) => r.status === "NEEDS_ATTENTION",
+      ).length;
+      setCount(attention);
+    } catch {
+      setApiStatus("offline");
+    } finally {
+      setLoading(false);
+    }
+  }, [filter, setCount]);
 
   useEffect(() => {
     let active = true;
-
     health()
-      .then((result) => {
-        if (active) {
-          setApiStatus(result.status === "ok" ? "online" : "offline");
-        }
+      .then((r) => {
+        if (active) setApiStatus(r.status === "ok" ? "online" : "offline");
       })
       .catch(() => {
-        if (active) {
-          setApiStatus("offline");
-        }
+        if (active) setApiStatus("offline");
       });
-
     return () => {
       active = false;
     };
   }, []);
 
+  useEffect(() => {
+    refreshList();
+    const t = setInterval(refreshList, 2500);
+    return () => clearInterval(t);
+  }, [refreshList]);
+
+  // Load messages for the selected conversation.
+  useEffect(() => {
+    if (selectedId == null) return;
+    let active = true;
+    const load = async () => {
+      try {
+        const [detail, msgs] = await Promise.all([
+          getConversation(selectedId),
+          getMessages(selectedId),
+        ]);
+        if (!active) return;
+        msgStore.current.set(selectedId, msgs);
+        setConversations((prev) =>
+          prev.map((c) => {
+            if (c.id !== selectedId) return c;
+            const next = {
+              ...toConversation(
+                {
+                  id: detail.id,
+                  channel: detail.channel,
+                  status: detail.status,
+                  priority: detail.priority,
+                  assigned_user_id: detail.assigned_user_id,
+                  customer_name: c.customerName,
+                  last_message_preview: c.lastMessagePreview ?? null,
+                  handoff_reason: detail.handoff_reason,
+                  started_at: detail.started_at,
+                  updated_at: detail.updated_at,
+                  last_customer_message_at: detail.last_customer_message_at,
+                  message_count: msgs.length,
+                },
+                msgs,
+              ),
+              withinServiceWindow: detail.can_reply_free_form ?? true,
+              aiSources: extractAiSources(detail.ai_runs),
+            };
+            // Skip if nothing changed to avoid re-render churn.
+            if (
+              c.status === next.status &&
+              c.priority === next.priority &&
+              c.handoffReason === next.handoffReason &&
+              c.updatedAt === next.updatedAt &&
+              c.messages.length === next.messages.length &&
+              c.withinServiceWindow === next.withinServiceWindow
+            ) {
+              return c;
+            }
+            return next;
+          }),
+        );
+      } catch {
+        /* keep stale */
+      }
+    };
+    load();
+    const t = setInterval(load, 2500);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
+  }, [selectedId]);
+
   const visibleConversations = useMemo(() => {
     const term = query.trim().toLowerCase();
-
     return conversations.filter((conversation) => {
-      if (filter !== "all" && conversation.status !== filter) {
-        return false;
-      }
-
-      if (!term) {
-        return true;
-      }
-
+      if (filter !== "all" && conversation.status !== filter) return false;
+      if (!term) return true;
       const haystack =
         conversation.customerName +
         " " +
-        conversation.messages.map((message) => message.text).join(" ");
-
+        conversation.messages.map((m) => m.text).join(" ") +
+        " " +
+        (conversation.lastMessagePreview ?? "");
       return haystack.toLowerCase().includes(term);
     });
   }, [conversations, filter, query]);
 
   const selected =
-    conversations.find((conversation) => conversation.id === selectedId) ?? null;
+    conversations.find((c) => c.id === selectedId) ?? null;
+
+  const onAssign = useCallback(
+    async (id: number) => {
+      try {
+        await apiAssign(id);
+        await refreshList();
+      } catch {
+        /* ignore */
+      }
+    },
+    [refreshList],
+  );
+
+  const onReturnToAi = useCallback(
+    async (id: number) => {
+      try {
+        await apiReturnToAi(id);
+        await refreshList();
+      } catch {
+        /* ignore */
+      }
+    },
+    [refreshList],
+  );
+
+  const onResolve = useCallback(
+    async (id: number) => {
+      try {
+        await apiResolve(id);
+        await refreshList();
+      } catch {
+        /* ignore */
+      }
+    },
+    [refreshList],
+  );
+
+  const onSend = useCallback(
+    async (id: number, text: string) => {
+      try {
+        await apiSend(id, text);
+        const msgs = await getMessages(id);
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === id ? { ...c, messages: msgs.map(toMessage) } : c,
+          ),
+        );
+      } catch {
+        /* ignore */
+      }
+    },
+    [],
+  );
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)_300px]">
@@ -93,7 +322,7 @@ export function InboxView() {
           filter={filter}
           onFilterChange={setFilter}
           loading={loading}
-          attentionCount={attentionCount}
+          attentionCount={conversations.filter((c) => c.status === "NEEDS_ATTENTION").length}
           apiStatus={apiStatus}
         />
       </div>
@@ -107,10 +336,10 @@ export function InboxView() {
           key={selected?.id ?? "empty"}
           conversation={selected}
           onBack={() => setSelectedId(null)}
-          onAssign={assignConversation}
-          onReturnToAi={returnToAi}
-          onResolve={resolveConversation}
-          onSend={sendHumanReply}
+          onAssign={onAssign}
+          onReturnToAi={onReturnToAi}
+          onResolve={onResolve}
+          onSend={onSend}
         />
       </div>
 
