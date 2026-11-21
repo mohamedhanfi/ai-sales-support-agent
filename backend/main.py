@@ -96,9 +96,18 @@ def create_app(active_settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Allow the configured origin plus any localhost/private-network origin so
+    # the dashboard works when opened from another device on the LAN (dev only).
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[active.frontend_origin],
+        allow_origin_regex=(
+            r"http://(localhost|127\.0\.0\.1|"
+            r"192\.168\.\d{1,3}\.\d{1,3}|"
+            r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+            r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})"
+            r"(:\d+)?"
+        ),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
