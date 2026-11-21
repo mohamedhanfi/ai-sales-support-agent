@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -44,6 +45,23 @@ class Settings(BaseSettings):
     seed_owner_email: str | None = None
     seed_owner_password: str | None = None
     seed_owner_name: str | None = None
+
+    # Phase 4. Signs the staff session cookie (itsdangerous). No default:
+    # auth is disabled with a 503 until the operator sets it.
+    session_secret: str | None = None
+
+    @field_validator(
+        "auto_resolve_hours",
+        "reopen_window_hours",
+        "ai_job_max_attempts",
+        "knowledge_context_max_chars",
+        mode="before",
+    )
+    @classmethod
+    def _empty_to_none(cls, value):
+        if value == "":
+            return None
+        return value
 
 
 settings = Settings()
