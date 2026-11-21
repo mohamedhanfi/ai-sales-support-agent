@@ -54,7 +54,10 @@ export type DevReply = {
 };
 
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, { cache: "no-store" });
+  const response = await fetch(`${API_URL}${path}`, {
+    cache: "no-store",
+    credentials: "include",
+  });
 
   if (!response.ok) {
     throw new Error(`Request to ${path} failed with status ${response.status}`);
@@ -74,6 +77,7 @@ export async function devReply(
   const response = await fetch(`${API_URL}/api/dev/reply`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify({ messages, funnel_state: funnelState }),
   });
 
@@ -93,4 +97,116 @@ export async function devReply(
   }
 
   return (await response.json()) as DevReply;
+}
+
+// ── Auth (Phase 4) ────────────────────────────────────────────────────
+export type AuthUser = {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+};
+
+export async function login(email: string, password: string): Promise<AuthUser> {
+  const response = await fetch(`${API_URL}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ email, password }),
+  });
+  if (!response.ok) {
+    throw new Error("بيانات الدخول غير صحيحة");
+  }
+  return (await response.json()) as AuthUser;
+}
+
+export async function logout(): Promise<void> {
+  await fetch(`${API_URL}/api/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+  });
+}
+
+export async function me(): Promise<AuthUser | null> {
+  const response = await fetch(`${API_URL}/api/auth/me`, {
+    cache: "no-store",
+    credentials: "include",
+  });
+  if (response.status === 401 || response.status === 403) return null;
+  if (!response.ok) throw new Error("auth check failed");
+  return (await response.json()) as AuthUser;
+}
+
+// ── Conversations (Phase 4) ───────────────────────────────────────────
+export type BackendConversation = {
+  id: number;
+  channel: string;
+  status: string;
+  priority: string | null;
+  assigned_user_id: number | null;
+  customer_name: string | null;
+  last_message_preview: string | null;
+  handoff_reason: string | null;
+  started_at: string;
+  updated_at: string;
+  last_customer_message_at: string | null;
+  message_count: number;
+};
+
+export type BackendMessage = {
+  id: number;
+  conversation_id: number;
+  sender_type: string;
+  message_type: string;
+  content: string | null;
+  message_status: string;
+  delivery_error: string | null;
+  created_at: string;
+};
+
+export async function listConversations(
+  status?: string,
+): Promise<BackendConversation[]> {
+  const qs = status && status !== "all" ? `?status=${status}` : "";
+  return getJson<BackendConversation[]>(`/api/conversations${qs}`);
+}
+
+export async function getConversation(id: number): Promise<any> {
+  return getJson<any>(`/api/conversations/${id}`);
+}
+
+export async function getMessages(id: number): Promise<BackendMessage[]> {
+  return getJson<BackendMessage[]>(`/api/conversations/${id}/messages`);
+}
+
+async function postJson(path: string, body?: unknown): Promise<any> {
+  const response = await fetch(`${API_URL}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!response.ok) throw new Error(`request failed ${response.status}`);
+  return response.status === 204 ? null : await response.json();
+}
+
+export function assignConversation(id: number, userId?: number): Promise<any> {
+  return postJson(`/api/conversations/${id}/assign`, { user_id: userId ?? 0 });
+}
+
+export function returnToAi(id: number): Promise<any> {
+  return postJson(`/api/conversations/${id}/return-to-ai`, {});
+}
+
+export function resolveConversation(id: number): Promise<any> {
+  return postJson(`/api/conversations/${id}/resolve`, {});
+}
+
+export function sendHumanReply(id: number, text: string): Promise<any> {
+  return postJson(`/api/conversations/${id}/messages`, {
+    conversation_id: id,
+    sender_type: "human",
+    message_type: "text",
+    content: text,
+  });
 }
