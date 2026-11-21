@@ -126,7 +126,7 @@ export function ConversationList({
                       </span>
                     </span>
                     <span className="mt-0.5 block truncate text-[13px] text-muted">
-                      {lastMessage?.text ?? "لا توجد رسائل"}
+                      {lastMessage?.text ?? conversation.lastMessagePreview ?? "لا توجد رسائل"}
                     </span>
                     <span className="mt-1.5 flex flex-wrap items-center gap-1">
                       <StatusBadge status={conversation.status} />
