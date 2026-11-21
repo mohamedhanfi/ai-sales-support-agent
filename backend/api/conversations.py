@@ -8,12 +8,17 @@ from __future__ import annotations
 
 from typing import Annotated
 
+from datetime import datetime, timedelta, timezone
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from backend.api.auth import get_current_user
 from backend.conversations.delivery import stored_message_status
 from backend.schemas.conversations import (
+    AiRunSummary,
     AssignRequest,
     ConversationCreate,
     ConversationListItem,
@@ -28,6 +33,7 @@ from database.models import (
     Conversation,
     Customer,
     Message,
+    User,
 )
 from database.models.base import utcnow
 from database.session import session_scope
@@ -43,6 +49,7 @@ def get_session() -> Session:
 
 
 SessionDep = Annotated[Session, Depends(get_session)]
+CurrentUserDep = Annotated[User, Depends(get_current_user)]
 
 
 # ── conversation list ────────────────────────────────────────────────
@@ -50,6 +57,7 @@ SessionDep = Annotated[Session, Depends(get_session)]
 @router.get("", response_model=list[ConversationListItem])
 def list_conversations(
     session: SessionDep,
+    user: CurrentUserDep,
     status: str | None = Query(default=None),
     search: str | None = Query(default=None),
     limit: int = Query(default=50, le=100),
@@ -57,7 +65,9 @@ def list_conversations(
     """List conversations with optional status filter and search."""
 
     statement = select(Conversation).options(
-        joinedload(Conversation.messages)
+        joinedload(Conversation.messages),
+        joinedload(Conversation.handoff_events),
+        joinedload(Conversation.customer),
     )
 
     if status:
@@ -71,22 +81,27 @@ def list_conversations(
 
     statement = statement.order_by(Conversation.updated_at.desc()).limit(limit)
 
-    rows = session.execute(statement).scalars().all()
+    rows = session.execute(statement).unique().scalars().all()
 
-    return [
-        ConversationListItem(
+    out = []
+    for c in rows:
+        last = c.messages[-1] if c.messages else None
+        handoff = c.handoff_events[-1] if c.handoff_events else None
+        out.append(ConversationListItem(
             id=c.id,
             channel=c.channel,
             status=c.status,
             priority=c.priority,
             assigned_user_id=c.assigned_user_id,
+            customer_name=c.customer.display_name if c.customer else None,
+            last_message_preview=(last.content[:80] if last and last.content else None),
+            handoff_reason=handoff.reason if handoff else None,
             started_at=c.started_at,
             updated_at=c.updated_at,
             last_customer_message_at=c.last_customer_message_at,
             message_count=len(c.messages),
-        )
-        for c in rows
-    ]
+        ))
+    return out
 
 
 # ── conversation detail ──────────────────────────────────────────────
@@ -95,6 +110,7 @@ def list_conversations(
 def get_conversation(
     conversation_id: int = Path(ge=1),
     session: SessionDep = ...,
+    user: CurrentUserDep = ...,
 ) -> ConversationResponse:
     """Get one conversation by ID."""
 
@@ -102,13 +118,46 @@ def get_conversation(
     if conversation is None:
         raise HTTPException(status_code=404, detail="conversation not found")
 
-    return ConversationResponse.model_validate(conversation)
+    resp = ConversationResponse.model_validate(conversation)
+    handoff = conversation.handoff_events[-1] if conversation.handoff_events else None
+    resp.handoff_reason = handoff.reason if handoff else None
+    # WhatsApp 24-hour free-form window (SID 7.3).
+    if conversation.channel == "whatsapp" and conversation.last_customer_message_at:
+        expires = conversation.last_customer_message_at + timedelta(hours=24)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        # stored timestamps are naive UTC
+        resp.window_expires_at = expires
+        resp.can_reply_free_form = now < expires
+    else:
+        resp.can_reply_free_form = True
+        resp.window_expires_at = None
+    # recent ai runs (sources for the dashboard)
+    recent = sorted(conversation.ai_runs, key=lambda r: r.created_at, reverse=True)[:10]
+    resp.ai_runs = [
+        AiRunSummary(
+            id=r.id,
+            status=r.status,
+            model=r.model,
+            stage=r.stage,
+            llm_called=r.llm_called,
+            blocked_reason=r.blocked_reason,
+            error=r.error,
+            latency_ms=r.latency_ms,
+            prompt_tokens=r.prompt_tokens,
+            completion_tokens=r.completion_tokens,
+            tool_calls=r.tool_calls,
+            created_at=r.created_at,
+        )
+        for r in recent
+    ]
+    return resp
 
 
 @router.get("/{conversation_id}/messages", response_model=list[MessageResponse])
 def list_messages(
     conversation_id: int = Path(ge=1),
     session: SessionDep = ...,
+    user: CurrentUserDep = ...,
 ) -> list[MessageResponse]:
     """List all messages in a conversation."""
 
@@ -160,12 +209,22 @@ def create_message(
     conversation_id: int = Path(ge=1),
     payload: MessageCreate = ...,
     session: SessionDep = ...,
+    user: CurrentUserDep = ...,
 ) -> MessageResponse:
     """Add a message to a conversation."""
 
     conversation = session.get(Conversation, conversation_id)
     if conversation is None:
         raise HTTPException(status_code=404, detail="conversation not found")
+
+    if conversation.status == "RESOLVED":
+        raise HTTPException(status_code=409, detail="conversation is resolved")
+
+    # A human reply takes over the conversation (SID 4.2).
+    if payload.sender_type == "human":
+        conversation.status = "HUMAN_HANDLING"
+        conversation.assigned_user_id = user.id
+        conversation.updated_at = utcnow()
 
     message = Message(
         conversation_id=conversation_id,
@@ -194,6 +253,7 @@ def assign_conversation(
     conversation_id: int = Path(ge=1),
     payload: AssignRequest = ...,
     session: SessionDep = ...,
+    current: CurrentUserDep = ...,
 ) -> dict[str, str]:
     """Assign a conversation to a staff user (sets HUMAN_HANDLING)."""
 
@@ -201,13 +261,21 @@ def assign_conversation(
     if conversation is None:
         raise HTTPException(status_code=404, detail="conversation not found")
 
-    user = session.get(User, payload.user_id)
-    if user is None:
+    target_id = payload.user_id if payload.user_id else current.id
+    target = session.get(User, target_id)
+    if target is None:
         raise HTTPException(status_code=404, detail="user not found")
 
-    conversation.assigned_user_id = payload.user_id
+    conversation.assigned_user_id = target.id
     conversation.status = "HUMAN_HANDLING"
     conversation.updated_at = utcnow()
+    session.add(Message(
+        conversation_id=conversation_id,
+        sender_type="system",
+        message_type="text",
+        content=f"{target.name} استلمت المحادثة",
+        message_status="sent",
+    ))
     session.commit()
 
     return {"status": "assigned"}
@@ -218,6 +286,7 @@ def return_to_ai(
     conversation_id: int = Path(ge=1),
     payload: ReturnToAiRequest = ...,
     session: SessionDep = ...,
+    user: CurrentUserDep = ...,
 ) -> dict[str, str]:
     """Return a conversation to AI handling (clears assignee)."""
 
@@ -228,6 +297,13 @@ def return_to_ai(
     conversation.assigned_user_id = None
     conversation.status = "AI_HANDLING"
     conversation.updated_at = utcnow()
+    session.add(Message(
+        conversation_id=conversation_id,
+        sender_type="system",
+        message_type="text",
+        content="المحادثة رجعت للـ AI",
+        message_status="sent",
+    ))
     session.commit()
 
     return {"status": "returned_to_ai"}
@@ -238,6 +314,7 @@ def resolve_conversation(
     conversation_id: int = Path(ge=1),
     payload: ResolveRequest = ...,
     session: SessionDep = ...,
+    user: CurrentUserDep = ...,
 ) -> dict[str, str]:
     """Resolve (close) a conversation."""
 
@@ -249,6 +326,13 @@ def resolve_conversation(
     conversation.status = "RESOLVED"
     conversation.resolved_at = now
     conversation.updated_at = now
+    session.add(Message(
+        conversation_id=conversation_id,
+        sender_type="system",
+        message_type="text",
+        content="تم حل المحادثة",
+        message_status="sent",
+    ))
     session.commit()
 
     return {"status": "resolved"}
