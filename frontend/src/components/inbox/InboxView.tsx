@@ -33,9 +33,15 @@ function extractAiSources(aiRuns: any[] | undefined): string[] {
   for (const run of [...aiRuns].reverse()) {
     let calls: any[] = [];
     try {
-      calls = typeof run.tool_calls === "string"
+      const parsed = typeof run.tool_calls === "string"
         ? JSON.parse(run.tool_calls)
-        : (run.tool_calls ?? []);
+        : run.tool_calls;
+      // New rows carry {tool_calls, fallback_used}; older rows are a bare list.
+      calls = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.tool_calls)
+          ? parsed.tool_calls
+          : [];
     } catch {
       calls = [];
     }

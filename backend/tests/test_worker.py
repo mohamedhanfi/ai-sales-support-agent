@@ -1,6 +1,8 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+import json
+
 import pytest
 
 from ai.config import AISettings
@@ -222,6 +224,32 @@ def test_state_change_mid_run_discards_reply(session: Session) -> None:
 
     job = session.execute(select(AiJob)).scalar_one()
     assert job.status == "completed"
+
+
+def test_run_metadata_records_the_fallback_flag(session: Session) -> None:
+    setup_conversation(session)
+    batch = take_next_job(session)
+
+    process_batch(
+        session,
+        batch,
+        generate=lambda request, **kwargs: GenerateReplyResult(
+            action="reply",
+            text="رد من النموذج البديل",
+            language="ar",
+            model="fallback-model",
+            fallback_used=True,
+            primary_error="rate_limit",
+        ),
+        settings=settings(),
+    )
+
+    run = session.execute(select(AiRun)).scalar_one()
+    metadata = json.loads(run.tool_calls or "{}")
+    assert run.model == "fallback-model"
+    assert metadata["fallback_used"] is True
+    assert metadata["primary_error"] == "rate_limit"
+    assert metadata["tool_calls"] == []
 
 
 def test_blocked_reply_is_recorded_as_blocked(session: Session) -> None:

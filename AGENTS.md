@@ -54,6 +54,7 @@ Run all Python commands from the repository root.
 | Setup | `pip install -r requirements.txt -r requirements-dev.txt` |
 | Migrations | `alembic -c database/alembic.ini upgrade head` |
 | Seed data | `python -m backend.scripts.seed_data` (products + policies/FAQs from `Data/source/`) |
+| Check the LLM model | `python -m backend.scripts.check_llm [--all]` |
 | Secrets scan | `python -m backend.scripts.scan_secrets` |
 | API | `uvicorn backend.main:app --reload` |
 | Scripts | `python -m backend.scripts.<name>` |

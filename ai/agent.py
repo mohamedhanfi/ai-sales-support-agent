@@ -23,7 +23,7 @@ from typing import Any, Protocol
 import httpx
 from sqlalchemy.orm import Session
 
-from ai.config import AISettings, ai_settings
+from ai.config import AISettings, ai_settings, fallback_configured
 from ai.contract import ToolCall
 from ai.output_guard import PriceValue
 from ai.tools import TOOL_SCHEMAS, ToolResult, execute_tool
@@ -34,6 +34,21 @@ MAX_TOOL_ROUNDS = 6
 # deterministic failure: retrying it would only burn a free-model request.
 TRANSIENT_KINDS = frozenset(
     {"timeout", "rate_limit", "server_error", "connection", "empty_reply"}
+)
+
+# Error kinds that move the turn to the fallback model (SID 5.9). A 400 caused
+# by our own request is deliberately absent: switching models would only hide
+# the defect. ``malformed_tool_call`` is retried once on the primary first.
+FALLBACK_KINDS = frozenset(
+    {
+        "timeout",
+        "rate_limit",
+        "server_error",
+        "connection",
+        "model_not_found",
+        "empty_reply",
+        "malformed_tool_call",
+    }
 )
 
 logger = logging.getLogger(__name__)
@@ -69,6 +84,17 @@ class AgentError(RuntimeError):
 class DailyCapReached(AgentError):
     def __init__(self) -> None:
         super().__init__("daily_cap", "daily LLM call cap reached")
+
+
+class FallbackFailed(AgentError):
+    """Both models failed; the service must not retry a third time."""
+
+    def __init__(self, error: AgentError) -> None:
+        super().__init__(error.kind, f"fallback failed: {error}")
+
+    @property
+    def retryable(self) -> bool:
+        return False
 
 
 class DailyCallLimiter:
@@ -127,6 +153,10 @@ class AgentRun:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     handoff_reason: str | None = None
+    # True when the fallback model produced this run; primary_error keeps the
+    # triggering kind for the run metadata.
+    fallback_used: bool = False
+    primary_error: str | None = None
 
     @property
     def tool_calls(self) -> list[ToolCall]:
@@ -331,6 +361,8 @@ class OpenRouterRunner(_ToolLoop):
             raise AgentError("connection", str(error)) from error
 
         status = response.status_code
+        if status == 404:
+            raise AgentError("model_not_found", "HTTP 404")
         if status == 429:
             raise AgentError(
                 "rate_limit",
@@ -390,7 +422,9 @@ class OpenRouterRunner(_ToolLoop):
             calls = message.get("tool_calls") or []
             if calls:
                 if not isinstance(calls, list):
-                    raise AgentError("error", "malformed tool call")
+                    raise AgentError(
+                        "malformed_tool_call", "malformed tool call"
+                    )
                 conversation.append(
                     {
                         "role": "assistant",
@@ -401,7 +435,9 @@ class OpenRouterRunner(_ToolLoop):
                 handoff_reason: str | None = None
                 for call in calls:
                     if not isinstance(call, dict):
-                        raise AgentError("error", "malformed tool call")
+                        raise AgentError(
+                            "malformed_tool_call", "malformed tool call"
+                        )
                     tool_started = time.perf_counter()
                     result, call_id = self._tool_result(session, call)
                     duration_ms = int(
@@ -640,6 +676,8 @@ class GeminiRunner(_ToolLoop):
             raise AgentError("connection", str(error)) from error
 
         status = response.status_code
+        if status == 404:
+            raise AgentError("model_not_found", "HTTP 404")
         if status == 429:
             raise AgentError(
                 "rate_limit",
@@ -894,12 +932,126 @@ class GeminiRunner(_ToolLoop):
         )
 
 
+class FallbackRunner:
+    """One optional fallback attempt when the primary model fails (SID 5.9).
+
+    The wrapper is deliberately small: it does not retry the same model (the
+    service already owns the transient retry when no fallback is configured),
+    it never loops, and it never switches models for a 400 caused by our own
+    request. ``malformed_tool_call`` is the one exception: it is retried once
+    on the primary before the fallback is used.
+    """
+
+    def __init__(self, primary: AgentRunner, fallback: AgentRunner) -> None:
+        self._primary = primary
+        self._fallback = fallback
+
+    @property
+    def remaining_calls(self) -> int:
+        return self._primary.remaining_calls  # type: ignore[attr-defined]
+
+    @staticmethod
+    def _call(
+        runner: AgentRunner,
+        messages: list[dict[str, object]],
+        session: Session,
+    ) -> AgentRun:
+        run = runner.run(messages, session)
+        if not run.text.strip() and not run.handoff_reason:
+            raise AgentError("empty_reply", "empty reply")
+        return run
+
+    def run(self, messages: list[dict[str, object]], session: Session) -> AgentRun:
+        try:
+            try:
+                run = self._call(self._primary, messages, session)
+            except AgentError as error:
+                if error.kind != "malformed_tool_call":
+                    raise
+                # One same-model retry, then fall back if it is still malformed.
+                run = self._call(self._primary, messages, session)
+            run.fallback_used = False
+            return run
+        except DailyCapReached:
+            raise
+        except AgentError as primary_error:
+            if primary_error.kind not in FALLBACK_KINDS:
+                raise
+            try:
+                run = self._call(self._fallback, messages, session)
+            except DailyCapReached:
+                raise
+            except AgentError as fallback_error:
+                raise FallbackFailed(fallback_error) from fallback_error
+            run.fallback_used = True
+            run.primary_error = primary_error.kind
+            return run
+
+
+def _provider_missing(
+    active: AISettings,
+    provider: str,
+    *,
+    model: str | None,
+) -> list[str]:
+    if provider == "gemini":
+        values = (
+            ("GEMINI_API_KEY", active.gemini_api_key),
+            ("GEMINI_BASE_URL", active.gemini_base_url),
+            ("GEMINI_MODEL", model),
+        )
+    else:
+        values = (
+            ("OPENROUTER_API_KEY", active.openrouter_api_key),
+            ("OPENROUTER_BASE_URL", active.openrouter_base_url),
+            ("OPENROUTER_MODEL", model),
+        )
+    return [name for name, value in values if value in (None, "")]
+
+
+def _shared_missing(active: AISettings) -> list[str]:
+    values = (
+        ("LLM_TIMEOUT_SECONDS", active.llm_timeout_seconds),
+        ("LLM_MAX_CALLS_PER_DAY", active.llm_max_calls_per_day),
+        ("LLM_MAX_TOOL_ROUNDS", active.llm_max_tool_rounds),
+    )
+    return [name for name, value in values if value in (None, "")]
+
+
+def _build_provider_runner(
+    provider: str,
+    active: AISettings,
+    limiter: DailyCallLimiter,
+    *,
+    model: str,
+) -> OpenRouterRunner | GeminiRunner:
+    timeout_seconds = float(active.llm_timeout_seconds)  # type: ignore[arg-type]
+    max_tool_rounds = int(active.llm_max_tool_rounds)  # type: ignore[arg-type]
+    if provider == "gemini":
+        return GeminiRunner(
+            api_key=str(active.gemini_api_key),
+            base_url=str(active.gemini_base_url),
+            model=model,
+            timeout_seconds=timeout_seconds,
+            max_tool_rounds=max_tool_rounds,
+            limiter=limiter,
+        )
+    return OpenRouterRunner(
+        api_key=str(active.openrouter_api_key),
+        base_url=str(active.openrouter_base_url),
+        model=model,
+        timeout_seconds=timeout_seconds,
+        max_tool_rounds=max_tool_rounds,
+        limiter=limiter,
+    )
+
+
 def build_runner(
     settings: AISettings | None = None,
     *,
     limiter: DailyCallLimiter | None = None,
-) -> OpenRouterRunner | GeminiRunner:
-    """Build the production runner for the configured provider."""
+) -> AgentRunner:
+    """Build the primary runner and, when configured, the fallback chain."""
 
     active = settings or ai_settings
     provider = (active.ai_provider or "openrouter").strip().lower()
@@ -909,60 +1061,52 @@ def build_runner(
             "AI_PROVIDER must be 'openrouter' or 'gemini'"
         )
 
-    if provider == "gemini":
-        missing = [
-            name
-            for name, value in (
-                ("GEMINI_API_KEY", active.gemini_api_key),
-                ("GEMINI_BASE_URL", active.gemini_base_url),
-                ("GEMINI_MODEL", active.gemini_model),
-                ("LLM_TIMEOUT_SECONDS", active.llm_timeout_seconds),
-                ("LLM_MAX_CALLS_PER_DAY", active.llm_max_calls_per_day),
-                ("LLM_MAX_TOOL_ROUNDS", active.llm_max_tool_rounds),
-            )
-            if value in (None, "")
-        ]
-        if missing:
-            raise AIConfigurationError(
-                "missing Phase 3 Gemini settings: " + ", ".join(missing)
-            )
-        return GeminiRunner(
-            api_key=str(active.gemini_api_key),
-            base_url=str(active.gemini_base_url),
-            model=str(active.gemini_model),
-            timeout_seconds=float(active.llm_timeout_seconds),
-            max_tool_rounds=int(active.llm_max_tool_rounds),
-            limiter=limiter
-            or default_limiter(int(active.llm_max_calls_per_day)),
-        )
-
-    # Default: OpenRouter
-    missing = [
-        name
-        for name, value in (
-            ("OPENROUTER_API_KEY", active.openrouter_api_key),
-            ("OPENROUTER_BASE_URL", active.openrouter_base_url),
-            ("OPENROUTER_MODEL", active.openrouter_model),
-            ("LLM_TIMEOUT_SECONDS", active.llm_timeout_seconds),
-            ("LLM_MAX_CALLS_PER_DAY", active.llm_max_calls_per_day),
-            ("LLM_MAX_TOOL_ROUNDS", active.llm_max_tool_rounds),
-        )
-        if value in (None, "")
-    ]
-    if missing:
-        raise AIConfigurationError(
-            "missing Phase 3 settings: " + ", ".join(missing)
-        )
-
-    return OpenRouterRunner(
-        api_key=str(active.openrouter_api_key),
-        base_url=str(active.openrouter_base_url),
-        model=str(active.openrouter_model),
-        timeout_seconds=float(active.llm_timeout_seconds),
-        max_tool_rounds=int(active.llm_max_tool_rounds),
-        limiter=limiter
-        or default_limiter(int(active.llm_max_calls_per_day)),
+    primary_model = (
+        active.gemini_model if provider == "gemini" else active.openrouter_model
     )
+    missing = _provider_missing(active, provider, model=primary_model)
+    missing.extend(_shared_missing(active))
+    if missing:
+        label = (
+            "Phase 3 Gemini settings"
+            if provider == "gemini"
+            else "Phase 3 settings"
+        )
+        raise AIConfigurationError(f"missing {label}: " + ", ".join(missing))
+
+    shared_limiter = limiter or default_limiter(
+        int(active.llm_max_calls_per_day)  # type: ignore[arg-type]
+    )
+    primary = _build_provider_runner(
+        provider,
+        active,
+        shared_limiter,
+        model=str(primary_model),
+    )
+
+    if not fallback_configured(active):
+        return primary
+
+    fallback_provider = str(active.llm_fallback_provider).strip().lower()
+    if fallback_provider not in {"openrouter", "gemini"}:
+        raise AIConfigurationError(
+            "LLM_FALLBACK_PROVIDER must be 'openrouter' or 'gemini'"
+        )
+    fallback_model = str(active.llm_fallback_model)
+    fallback_missing = _provider_missing(
+        active, fallback_provider, model=fallback_model
+    )
+    if fallback_missing:
+        raise AIConfigurationError(
+            "missing fallback settings: " + ", ".join(fallback_missing)
+        )
+    fallback = _build_provider_runner(
+        fallback_provider,
+        active,
+        shared_limiter,
+        model=fallback_model,
+    )
+    return FallbackRunner(primary, fallback)
 
 
 __all__ = [
@@ -972,6 +1116,9 @@ __all__ = [
     "AgentRunner",
     "DailyCallLimiter",
     "DailyCapReached",
+    "FALLBACK_KINDS",
+    "FallbackFailed",
+    "FallbackRunner",
     "GeminiRunner",
     "MAX_TOOL_ROUNDS",
     "OpenRouterRunner",

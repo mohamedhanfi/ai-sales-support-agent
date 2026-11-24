@@ -127,6 +127,23 @@ def _run_status(result: GenerateReplyResult) -> str:
     return "ok"
 
 
+def _run_metadata(result: GenerateReplyResult) -> str:
+    """Serialize tool calls plus fallback metadata into the existing column.
+
+    ``ai_runs.tool_calls`` is the only JSON metadata on a run. Older rows are
+    bare lists, so readers accept both shapes. No migration is needed.
+    """
+
+    return json.dumps(
+        {
+            "tool_calls": [call.model_dump() for call in result.tool_calls],
+            "fallback_used": result.fallback_used,
+            "primary_error": result.primary_error,
+        },
+        ensure_ascii=False,
+    )
+
+
 def _write_run(
     session: Session,
     *,
@@ -140,10 +157,7 @@ def _write_run(
         conversation_id=conversation_id,
         trigger_message_id=trigger_message_id,
         model=result.model,
-        tool_calls=json.dumps(
-            [call.model_dump() for call in result.tool_calls],
-            ensure_ascii=False,
-        ),
+        tool_calls=_run_metadata(result),
         status=status,
         error=error,
         latency_ms=result.latency_ms,

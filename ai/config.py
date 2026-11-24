@@ -51,11 +51,23 @@ class AISettings(BaseSettings):
     history_message_limit: int | None = None
     llm_max_tool_rounds: int | None = None
 
+    # --- Optional fallback model ---
+    # Both values must be set to enable the chain. The fallback uses its own
+    # provider's key/base URL (GEMINI_API_KEY or OPENROUTER_API_KEY).
+    llm_fallback_provider: str | None = None
+    llm_fallback_model: str | None = None
+
+    # "on" (default) runs the one-shot model probe at startup; "off" skips it
+    # for offline development.
+    llm_startup_check: str = "on"
+
     @field_validator(
         "llm_timeout_seconds",
         "llm_max_calls_per_day",
         "history_message_limit",
         "llm_max_tool_rounds",
+        "llm_fallback_provider",
+        "llm_fallback_model",
         mode="before",
     )
     @classmethod
@@ -67,4 +79,14 @@ class AISettings(BaseSettings):
 
 ai_settings = AISettings()
 
-__all__ = ["AISettings", "REPO_ROOT", "ai_settings"]
+
+def fallback_configured(settings: AISettings) -> bool:
+    """The fallback chain is off unless both fallback values are set."""
+
+    return bool(
+        (settings.llm_fallback_provider or "").strip()
+        and (settings.llm_fallback_model or "").strip()
+    )
+
+
+__all__ = ["AISettings", "REPO_ROOT", "ai_settings", "fallback_configured"]

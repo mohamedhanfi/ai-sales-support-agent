@@ -307,6 +307,18 @@ def test_gemini_maps_429_to_rate_limit_with_retry_after(
     assert error.value.retry_after == pytest.approx(2.0)
 
 
+def test_gemini_maps_404_to_model_not_found(session: Session) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            404, json={"error": {"message": "model not found"}}
+        )
+
+    with pytest.raises(AgentError) as error:
+        runner_with(handler).run([{"role": "user", "content": "hi"}], session)
+    assert error.value.kind == "model_not_found"
+    assert not error.value.retryable
+
+
 def test_gemini_surfaces_api_error_payload(session: Session) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(

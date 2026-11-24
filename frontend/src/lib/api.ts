@@ -54,6 +54,8 @@ export type DevReply = {
   completion_tokens: number | null;
   stage: FunnelStage;
   llm_called: boolean;
+  fallback_used: boolean;
+  primary_error: string | null;
   funnel_state: FunnelState;
 };
 

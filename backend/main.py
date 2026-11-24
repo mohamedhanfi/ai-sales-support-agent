@@ -17,6 +17,7 @@ from backend.api.health import router as health_router
 from backend.conversations.runtime import check_worker_readiness, startup_maintenance
 from backend.conversations.worker import run_worker_loop
 from backend.core.config import Settings, settings
+from backend.startup_llm import check_llm_startup
 from database.session import session_scope
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,7 @@ def create_app(active_settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        check_llm_startup(active.app_env, ai_settings)
         _run_startup_maintenance(active)
         _start_worker(app, active)
         try:

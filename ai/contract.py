@@ -95,6 +95,8 @@ class GenerateReplyResult(BaseModel):
     completion_tokens: int | None = None
     stage: FunnelStage = "discover"
     llm_called: bool = False
+    fallback_used: bool = False
+    primary_error: str | None = None
     funnel_state: FunnelState = Field(default_factory=FunnelState)
 
 

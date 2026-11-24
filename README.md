@@ -40,6 +40,7 @@ Run all Python commands from the repository root.
 | Migrations | `alembic -c database/alembic.ini upgrade head` |
 | Seed products + knowledge | `python -m backend.scripts.seed_data` |
 | Secrets scan | `python -m backend.scripts.scan_secrets` |
+| Check the LLM model | `python -m backend.scripts.check_llm [--all]` |
 | API | `uvicorn backend.main:app --reload` |
 | Frontend | `cd frontend` then `npm run dev` |
 | Scripts | `python -m backend.scripts.<name>` |
@@ -53,7 +54,7 @@ The API runs at `http://localhost:8000` and the dashboard at `http://localhost:3
 
 Two providers are supported behind the same interface; choose one with `AI_PROVIDER`.
 
-**OpenRouter (default):** set `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, and `OPENROUTER_MODEL` in `.env`.
+**OpenRouter (default):** set `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, and `OPENROUTER_MODEL` in `.env`. The OpenRouter key used during the project audit was expired; issue your own key if you choose this provider.
 
 **Google Gemini:** set `AI_PROVIDER=gemini` and fill the Gemini block:
 
@@ -61,10 +62,31 @@ Two providers are supported behind the same interface; choose one with `AI_PROVI
 AI_PROVIDER=gemini
 GEMINI_API_KEY=your-ai-studio-key
 GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta
-GEMINI_MODEL=gemini-2.5-flash
+# Model availability changes; run the check command after any change.
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 The Gemini path uses the native `generateContent` endpoint with function calling, sends the key in the `x-goog-api-key` header (not the URL), and enforces `LLM_MAX_CALLS_PER_DAY` the same way as OpenRouter. Only the selected provider's credentials are required; the app fails loudly with the missing variable names if one is absent.
+
+Model IDs change weekly. Before relying on a model, run:
+
+```bash
+python -m backend.scripts.check_llm          # primary only
+python -m backend.scripts.check_llm --all    # primary + fallback
+```
+
+It rejects display-style names (spaces or capitals), sends a tiny prompt, forces one tool call, and prints the provider, model, latency, and the provider's error message. It never prints the key.
+
+**Fallback model (optional):** set both variables to enable one fallback attempt per LLM call:
+
+```env
+LLM_FALLBACK_PROVIDER=gemini
+LLM_FALLBACK_MODEL=gemini-3.5-flash-lite
+```
+
+The fallback uses its own provider's key (`GEMINI_API_KEY` or `OPENROUTER_API_KEY`). If either variable is empty the chain is off. A 429, 5xx, timeout, network error, 404/retired model, empty reply, or a tool call that is still malformed after one retry switches to the fallback; a 400 caused by our own request does not. Both models share `LLM_MAX_CALLS_PER_DAY`, so every provider call is counted. If both fail, the turn still ends in the existing system-error handoff. The model that actually answered is stored in `ai_runs.model`, and the fallback flag is kept in the run's `tool_calls` metadata.
+
+**Startup check:** when `APP_ENV` is not `test`, the API probes the primary model once at startup. A healthy primary continues; a failed primary with a working fallback logs a warning and continues; otherwise startup fails with the provider's message. Set `LLM_STARTUP_CHECK=off` for offline development.
 
 The worker starts with the API only when all Phase 2 and Phase 3 variables are set; otherwise the API logs one warning naming the missing variables and keeps serving without a worker.
 

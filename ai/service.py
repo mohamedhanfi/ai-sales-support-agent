@@ -112,6 +112,8 @@ def _result_for_failure(
     prompt_tokens: int | None = None,
     completion_tokens: int | None = None,
     llm_called: bool = True,
+    fallback_used: bool = False,
+    primary_error: str | None = None,
 ) -> GenerateReplyResult:
     """Return a handoff that sends the customer nothing.
 
@@ -134,6 +136,8 @@ def _result_for_failure(
         completion_tokens=completion_tokens,
         stage=stage,
         llm_called=llm_called,
+        fallback_used=fallback_used,
+        primary_error=primary_error,
         funnel_state=state,
     )
 
@@ -264,6 +268,8 @@ def generate_reply(
             completion_tokens=run.completion_tokens,
             stage=stage,
             llm_called=True,
+            fallback_used=run.fallback_used,
+            primary_error=run.primary_error,
             funnel_state=next_state,
         )
 
@@ -287,6 +293,8 @@ def generate_reply(
             latency_ms=run.latency_ms,
             prompt_tokens=run.prompt_tokens,
             completion_tokens=run.completion_tokens,
+            fallback_used=run.fallback_used,
+            primary_error=run.primary_error,
         )
 
     return GenerateReplyResult(
@@ -300,6 +308,8 @@ def generate_reply(
         completion_tokens=run.completion_tokens,
         stage=stage,
         llm_called=True,
+        fallback_used=run.fallback_used,
+        primary_error=run.primary_error,
         funnel_state=next_state,
     )
 

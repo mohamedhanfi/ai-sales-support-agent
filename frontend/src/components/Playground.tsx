@@ -144,6 +144,12 @@ function ReplyDetails({ reply }: { reply: DevReply }) {
               value={reply.llm_called ? "نعم" : "لا — مسار الأكواد"}
             />
             <DetailRow name="الموديل" value={reply.model ?? "—"} />
+            {reply.fallback_used ? (
+              <DetailRow
+                name="النموذج البديل"
+                value={`نعم (${reply.primary_error ?? "خطأ غير معروف"})`}
+              />
+            ) : null}
             <DetailRow
               name="الزمن"
               value={

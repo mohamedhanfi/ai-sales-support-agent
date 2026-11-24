@@ -180,6 +180,33 @@ def test_runner_maps_429_to_rate_limit_with_retry_after(session: Session) -> Non
     assert error.value.retryable
 
 
+def test_runner_maps_404_to_model_not_found(session: Session) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": "model not found"})
+
+    with pytest.raises(AgentError) as error:
+        runner_with(handler).run([{"role": "user", "content": "hi"}], session)
+    assert error.value.kind == "model_not_found"
+    assert not error.value.retryable
+
+
+def test_runner_marks_a_malformed_tool_call(session: Session) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return response(
+            {
+                "model": "test-model",
+                "choices": [
+                    {"message": {"content": None, "tool_calls": [1]}}
+                ],
+            }
+        )
+
+    with pytest.raises(AgentError) as error:
+        runner_with(handler).run([{"role": "user", "content": "hi"}], session)
+    assert error.value.kind == "malformed_tool_call"
+    assert not error.value.retryable
+
+
 def test_runner_treats_other_4xx_as_non_retryable(session: Session) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, json={"error": "bad request"})
