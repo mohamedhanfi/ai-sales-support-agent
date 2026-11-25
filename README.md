@@ -113,6 +113,5 @@ With `APP_ENV=development` the API mounts `POST /api/dev/reply` and the frontend
 - `database/` — SQLAlchemy models, Alembic migrations, search helpers (imports neither)
 - `Data/` — private dataset and gitignored working folders (see above)
 - `frontend/` — Next.js dashboard
-- `tests/` — cross-package integration tests (in-memory fixtures)
 
-The dashboard screens currently run on clearly labelled demo data; the only backend call wired so far is `GET /api/health`.
+The Inbox screen uses the conversation API. The other dashboard screens (products, analytics, demo store, widget) currently run on clearly labelled demo data; the development playground uses `POST /api/dev/reply`.

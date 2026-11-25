@@ -416,9 +416,9 @@ Business hours are not stored in the DB; they come from `BUSINESS_HOURS_TEXT` in
 - The import reconciles row counts, per-category counts, and per-brand counts against the workbook's `ملخص` and `Brands` sheets, and writes `Data/private/clean/products_clean.json` plus `Data/private/clean/cleaning_report.md`. Both are gitignored because they contain the real catalog.
 - Missing fields stay `NULL`; a row-level validation report is always produced.
 
-**Policies and FAQs** (`scripts/prepare_knowledge_source`, `scripts/import_knowledge`): flatten the raw policy export into `Data/private/source/policies.json` and `Data/private/source/faqs.json`, upsert into the DB tables, and enforce the context size cap.
+**Policies and FAQs** (`scripts/import_knowledge`): upsert `Data/private/source/policies.json` and `Data/private/source/faqs.json` into the DB tables and enforce the context size cap.
 
-**Anonymization (optional):** the repository is private and the real catalog is the dataset, so anonymization is not part of the import pipeline. Masking is off by default (`MASK_STORE_IDENTITY=false`); see Open Item 6. `scripts/anonymize_knowledge` stays as an optional utility that writes to the gitignored `Data/work/anonymized/`; the normal import never calls it.
+**Anonymization:** not part of the pipeline. The repository is private and the real catalog is the dataset; the app's own name, logo, and page titles avoid the store identity (Open Item 6). There is no masking step and no anonymizer utility.
 
 ### 6.4 Product Search
 
@@ -577,7 +577,7 @@ ai-sales-support-agent/
 ├── .env.example               # backend, ai, database (root .env)
 ├── requirements.txt           # all Python dependencies
 ├── requirements-dev.txt       # pytest and dev tools
-├── pytest.ini                 # pythonpath = ., testpaths for the packages and tests/
+├── pytest.ini                 # pythonpath = ., testpaths for the three package test folders
 │
 ├── Docs/
 │   ├── AI_Sales_Customer_Operations_Agent_SID.md
@@ -587,8 +587,6 @@ ai-sales-support-agent/
 │   ├── private/               # real workbook, policy/FAQ JSON, cleaning report, DB backups (gitignored)
 │   ├── work/                  # local reports, diagnostics (gitignored)
 │   └── archive/               # superseded exports (gitignored)
-│
-├── tests/                     # cross-package integration tests (in-memory fixtures)
 │
 ├── database/                  # data layer; imports nothing from ai/ or backend/
 │   ├── alembic.ini
@@ -616,7 +614,7 @@ ai-sales-support-agent/
 │   ├── schemas/               # API request/response schemas (Pydantic)
 │   ├── conversations/         # state machine, ai_jobs queue + single worker, handoff, auto-resolve
 │   ├── channels/              # website, whatsapp adapters
-│   ├── ingestion/             # product and knowledge import, optional anonymizer
+│   ├── ingestion/             # product and knowledge import
 │   ├── scripts/               # seed_owner, seed_data, import_products, import_knowledge, scan_secrets
 │   └── tests/
 │
@@ -684,8 +682,8 @@ APP_ENV=production
 # Phase 1
 SEED_OWNER_EMAIL=
 SEED_OWNER_PASSWORD=
+SEED_OWNER_NAME=
 KNOWLEDGE_CONTEXT_MAX_CHARS=
-MASK_STORE_IDENTITY=false
 
 # Phase 2 (decided when the phase starts; leave empty until then)
 AUTO_RESOLVE_HOURS=
@@ -707,14 +705,19 @@ LLM_TIMEOUT_SECONDS=
 LLM_MAX_CALLS_PER_DAY=
 LLM_MAX_TOOL_ROUNDS=
 HISTORY_MESSAGE_LIMIT=
+# Optional fallback model: set both to enable one fallback attempt.
+LLM_FALLBACK_PROVIDER=
+LLM_FALLBACK_MODEL=
+# on (default) or off: skip the one-shot startup model check.
+LLM_STARTUP_CHECK=on
 
-# Phase 5 (website chat; values decided when the phase starts)
+# Phase 5 (website chat; added to .env.example when the phase starts)
 CHAT_MAX_MESSAGE_CHARS=
 CHAT_MAX_MESSAGES_PER_HOUR=
 CHAT_SESSIONS_PER_IP_PER_HOUR=
 WIDGET_ALLOWED_ORIGINS=
 
-# Phase 6 (final names fixed during the WhatsApp integration)
+# Phase 6 (WhatsApp; added to .env.example when the phase starts)
 BACKEND_BASE_URL=http://localhost:8000
 WHATSAPP_ACCESS_TOKEN=
 WHATSAPP_PHONE_NUMBER_ID=
@@ -722,6 +725,8 @@ WHATSAPP_BUSINESS_ACCOUNT_ID=
 WHATSAPP_VERIFY_TOKEN=
 WHATSAPP_APP_SECRET=
 ```
+
+The committed `.env.example` contains only the variables the current code reads; the Phase 5 and Phase 6 names above are added when those adapters are implemented.
 
 **`frontend/.env.example`**
 
@@ -786,7 +791,7 @@ Values marked with a phase are decided when that phase starts. Do not invent the
 - Select a free/swappable model using the evaluation set.
 - Development-only playground (`POST /api/dev/reply`, `APP_ENV=development`) and a `--limit`/cache/backoff eval runner for free-tier limits.
 
-**Acceptance (initial targets, calibrate after first run):** zero fabricated prices/specs on the evaluation set; handoff accuracy ≥ 90%; correct clarification and safe referral behavior; every catalog journey in the deterministic eval passes with `llm_called=false`; the AI discards its reply when state changed mid-run.
+**Acceptance (initial targets, calibrate after first run):** zero fabricated prices/specs on the evaluation set; handoff accuracy ≥ 90%; correct clarification and safe referral behavior; every catalog journey the funnel answers passes with `llm_called=false`, and the remaining cases are answered by the agent from tool data; the AI discards its reply when state changed mid-run.
 
 ### Phase 4: Dashboard Core and Human Handoff
 
@@ -909,7 +914,7 @@ Deterministic mode is the gate for every change: `python -m ai.evals.run` must p
 | Local webhook not reachable | Tunnel and documented setup |
 | Meta setup delay or policy change | Start early; review Meta docs at implementation time |
 | Unknown inventory | Standard availability reply; never claim availability |
-| Real store identity leaking | Anonymization step and manual review |
+| Real store identity leaking | Private repository; app name, logo and page titles avoid the store identity; manual review |
 | Customer data sent to LLM provider | Strict provider data policy; documented in README |
 | MVP scope creep | Demo-first, Section 0 rules |
 | Agent-framework complexity or latency (avoided) | Small direct tool-calling loop, tools independent, stable `generate_reply()` interface |
