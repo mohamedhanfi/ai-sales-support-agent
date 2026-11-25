@@ -1,1 +1,1 @@
-"""Product and knowledge import, anonymizer. Phase 1."""
+"""Product and knowledge import. Phase 1."""

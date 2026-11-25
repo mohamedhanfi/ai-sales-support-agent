@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 ConversationStatus = Literal[
     "AI_HANDLING", "NEEDS_ATTENTION", "HUMAN_HANDLING", "RESOLVED"
@@ -23,9 +23,6 @@ HandoffReason = Literal[
     "unsupported_message",
     "system_error",
 ]
-HandoffPriority = Literal["URGENT", "MEDIUM", "NORMAL"]
-TriggeredBy = Literal["customer", "ai", "system"]
-
 
 # ── Conversation schemas ─────────────────────────────────────────────
 
@@ -97,21 +94,6 @@ class MessageResponse(MessageBase):
     model_config = {"from_attributes": True}
 
 
-# ── Handoff event schemas ────────────────────────────────────────────
-
-class HandoffEventResponse(BaseModel):
-    id: int
-    conversation_id: int
-    reason: HandoffReason
-    priority: HandoffPriority
-    triggered_by: TriggeredBy
-    created_at: datetime
-    handled_at: datetime | None = None
-    handled_by_user_id: int | None = None
-
-    model_config = {"from_attributes": True}
-
-
 # ── Action request schemas ───────────────────────────────────────────
 
 class AssignRequest(BaseModel):
@@ -124,10 +106,6 @@ class ReturnToAiRequest(BaseModel):
 
 class ResolveRequest(BaseModel):
     pass
-
-
-class HumanReplyCreate(BaseModel):
-    content: str = Field(min_length=1)
 
 
 # ── Conversation list item (for list endpoint) ───────────────────────

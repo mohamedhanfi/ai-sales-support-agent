@@ -23,7 +23,6 @@ from backend.schemas.conversations import (
     ConversationCreate,
     ConversationListItem,
     ConversationResponse,
-    HumanReplyCreate,
     MessageCreate,
     MessageResponse,
     ResolveRequest,

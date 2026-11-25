@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
@@ -81,7 +80,6 @@ PLACEHOLDER_FIELDS = (
 _SERVINGS_RE = re.compile(r"(\d+)\s*جرع(?:[هة]|ات)")
 _SERVINGS_AFTER_RE = re.compile(r"جرع(?:[هة]|ات)\s*(\d+)")
 _BRAND_RE = re.compile(r"^(?P<ar>.*?)\s*\((?P<en>[^()]*)\)\s*$")
-_IDENTITY_RULES_PATH = Path("Data/private/anonymization_rules.json")
 
 Severity = Literal["error", "warning"]
 
@@ -178,7 +176,6 @@ class SourceMetadata:
     subtype_assignments: dict[str, list[str]] = field(default_factory=dict)
     ambiguous_subtypes: list[dict[str, str]] = field(default_factory=list)
     reconciliation: dict[str, Any] = field(default_factory=dict)
-    masked: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -198,7 +195,6 @@ class SourceMetadata:
             "subtype_assignments": self.subtype_assignments,
             "ambiguous_subtypes": self.ambiguous_subtypes,
             "reconciliation": self.reconciliation,
-            "masked": self.masked,
         }
 
 
@@ -525,60 +521,6 @@ def _reconcile(
     return result
 
 
-def _load_identity_rules() -> dict[str, Any] | None:
-    if not _IDENTITY_RULES_PATH.exists():
-        return None
-    try:
-        data = json.loads(_IDENTITY_RULES_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _mask_identity_enabled() -> bool:
-    return os.environ.get("MASK_STORE_IDENTITY", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-
-
-def _mask_text(value: str | None, rules: dict[str, Any]) -> str | None:
-    if value is None:
-        return None
-    masked = value
-    for name in rules.get("store_names") or []:
-        if name:
-            masked = masked.replace(str(name), str(rules["placeholders"]["store"]))
-    for phone in rules.get("phones") or []:
-        if phone:
-            masked = masked.replace(str(phone), str(rules["placeholders"]["phone"]))
-    return masked
-
-
-def _mask_url(value: str | None, rules: dict[str, Any]) -> str | None:
-    if value is None:
-        return None
-    masked = value
-    for domain in rules.get("domains") or []:
-        if domain:
-            masked = masked.replace(str(domain), str(rules["placeholders"]["domain"]))
-    return masked
-
-
-def _is_store_brand(
-    brand: str,
-    brand_en: str | None,
-    rules: dict[str, Any],
-) -> bool:
-    names = [str(value) for value in rules.get("store_names") or [] if value]
-    for name in names:
-        if name == brand or (brand_en and name.lower() == brand_en.lower()):
-            return True
-    return False
-
-
 def load_xlsx_records(
     path: Path | str,
 ) -> tuple[list[ProductRecord], SourceMetadata]:
@@ -591,19 +533,11 @@ def load_xlsx_records(
     categories = load_categories()
     subtypes = load_subtype_rules()
     aliases = load_brand_aliases()
-    mask = _mask_identity_enabled()
-    rules = _load_identity_rules() if mask else None
-    if mask and rules is None:
-        raise SourceGuardError(
-            "MASK_STORE_IDENTITY is on but Data/private/anonymization_rules.json "
-            "is missing or invalid"
-        )
 
     placeholders: Counter[str] = Counter()
     price_warnings: list[str] = []
     brand_raw_by_key: dict[str, set[str]] = {}
     brand_display: dict[str, tuple[str, str | None]] = {}
-    store_brand_keys: dict[str, str] = {}
     grouped: OrderedDict[tuple[str, str], list[dict[str, Any]]] = OrderedDict()
     subtype_assignments: dict[str, list[str]] = {}
     ambiguous: list[dict[str, str]] = []
@@ -622,15 +556,6 @@ def load_xlsx_records(
             )
 
         brand, brand_en, brand_key = _parse_brand(raw_brand, aliases)
-        if mask and rules is not None and _is_store_brand(
-            brand, brand_en, rules
-        ):
-            generic = store_brand_keys.setdefault(
-                brand_key, f"store_brand_{len(store_brand_keys) + 1}"
-            )
-            brand_key = generic
-            brand = str(rules["placeholders"]["store"])
-            brand_en = "Store brand"
         brand_raw_by_key.setdefault(brand_key, set()).add(raw_brand)
         brand_display.setdefault(brand_key, (brand, brand_en))
         alias = aliases.match(raw_brand)
@@ -662,11 +587,6 @@ def load_xlsx_records(
 
         name_norm = normalize(name)
         subtype_tags, used_default = subtypes.derive(category_key, name)
-        if mask and rules is not None:
-            for field_name, value in values.items():
-                values[field_name] = _mask_text(value, rules)
-            size_label = _mask_text(size_label, rules)
-            url = _mask_url(url, rules)
 
         sample = _has_sample_marker(name, raw_category, url)
         item = {
@@ -820,7 +740,6 @@ def load_xlsx_records(
         subtype_assignments=dict(sorted(subtype_assignments.items())),
         ambiguous_subtypes=ambiguous,
         reconciliation=reconciliation,
-        masked=mask,
     )
     return records, metadata
 
@@ -833,7 +752,7 @@ def _json_value(value: object) -> object:
     return value
 
 
-def _clean_product(record: ProductRecord, masked: bool) -> dict[str, Any]:
+def _clean_product(record: ProductRecord) -> dict[str, Any]:
     return {
         "external_product_key": record.external_product_key,
         "name": record.name,
@@ -877,7 +796,7 @@ def write_clean_outputs(
     payload = {
         **metadata.to_dict(),
         "catalog": [
-            _clean_product(record, metadata.masked) for record in records
+            _clean_product(record) for record in records
         ],
     }
     json_target.write_text(
@@ -893,7 +812,6 @@ def write_clean_outputs(
         f"- Products: **{metadata.products}**",
         f"- Variants: **{metadata.variants}**",
         f"- Categories: **{len(metadata.categories)}**",
-        f"- Store-identity masking: **{'on' if metadata.masked else 'off'}**",
         "",
         "## Grouping",
         "",
