@@ -6,18 +6,13 @@ Closes conversations that have had no customer activity for
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from database.models import Conversation
-
-
-def utcnow() -> datetime:
-    """Return the current UTC time as a naive datetime."""
-
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+from database.models.base import utcnow
 
 
 def resolve_inactive(

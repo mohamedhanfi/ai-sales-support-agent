@@ -12,13 +12,13 @@ Responsibilities:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Literal
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
-from database.models import AiJob, Conversation, Message
+from database.models import AiJob
+from database.models.base import utcnow
 
 JobStatus = Literal["pending", "processing", "completed", "failed"]
 
@@ -30,12 +30,6 @@ class JobBatch:
     conversation_id: int
     message_ids: list[int]
     jobs: list[AiJob]
-
-
-def utcnow() -> datetime:
-    """Return the current UTC time as a naive datetime."""
-
-    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def recover_stuck_jobs(
@@ -141,29 +135,3 @@ def fail_jobs(
         job.finished_at = now
         job.error = error
     session.commit()
-
-
-def get_conversation_and_messages(
-    session: Session,
-    conversation_id: int,
-    message_ids: list[int],
-) -> tuple[Conversation, list[Message]]:
-    """Load the conversation and its messages for the AI worker."""
-
-    conversation = session.execute(
-        select(Conversation)
-        .where(Conversation.id == conversation_id)
-        .options(joinedload(Conversation.messages))
-    ).scalar_one()
-
-    messages = (
-        session.execute(
-            select(Message)
-            .where(Message.id.in_(message_ids))
-            .order_by(Message.created_at.asc())
-        )
-        .scalars()
-        .all()
-    )
-
-    return conversation, messages
