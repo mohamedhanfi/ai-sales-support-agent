@@ -160,6 +160,7 @@ def _write_run(
         tool_calls=_run_metadata(result),
         status=status,
         error=error,
+        blocked_reason=result.blocked_reason,
         latency_ms=result.latency_ms,
         prompt_tokens=result.prompt_tokens,
         completion_tokens=result.completion_tokens,

@@ -51,6 +51,10 @@ class Product(Base):
     subtypes: Mapped[list[str]] = mapped_column(JSON, default=list)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Refreshed by the importer on every upsert (price freshness).
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
 
     # Derived search columns (filled by the importer).
     name_norm: Mapped[str] = mapped_column(Text, default="")
@@ -96,6 +100,10 @@ class ProductVariant(Base):
     warnings: Mapped[str | None] = mapped_column(Text, nullable=True)
     product_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Refreshed by the importer on every upsert (price freshness).
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
     source_updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )

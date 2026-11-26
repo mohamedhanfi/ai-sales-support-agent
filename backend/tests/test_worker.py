@@ -274,6 +274,7 @@ def test_blocked_reply_is_recorded_as_blocked(session: Session) -> None:
     run = session.execute(select(AiRun)).scalar_one()
     assert run.status == "blocked"
     assert run.error == "price_not_grounded"
+    assert run.blocked_reason == "price_not_grounded"
 
 
 def test_two_jobs_are_coalesced_into_one_ai_call(session: Session) -> None:

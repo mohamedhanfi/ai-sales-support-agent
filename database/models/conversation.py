@@ -32,6 +32,10 @@ class Conversation(Base):
             "status IN ('AI_HANDLING', 'NEEDS_ATTENTION', 'HUMAN_HANDLING', 'RESOLVED')",
             name="ck_conversations_status",
         ),
+        CheckConstraint(
+            "channel IN ('website', 'whatsapp')",
+            name="ck_conversations_channel",
+        ),
         Index("ix_conversations_status", "status"),
         Index("ix_conversations_updated_at", "updated_at"),
         Index("ix_conversations_public_token", "public_token", unique=True),
