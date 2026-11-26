@@ -371,12 +371,13 @@ As implemented in Phase 1–3 and confirmed against the real workbook and policy
 
 > Website AI and human replies are stored as `sent` as soon as they are saved (the widget polls the database; there is no external delivery). Only WhatsApp outbound messages use `queued` → `sent`/`failed`.
 
-**`products`**: `id`, `external_product_key` (unique), `name`, `brand`, `brand_en` (null), `brand_key`, `category_key`, `category_ar` (null), `subtypes` (JSON list), `is_active`, `created_at`, plus the derived search columns `name_norm`, `brand_norm`, `category_norm`.
+**`products`**: `id`, `external_product_key` (unique), `name`, `brand`, `brand_en` (null), `brand_key`, `category_key`, `category_ar` (null), `subtypes` (JSON list), `is_active`, `created_at`, `updated_at`, plus the derived search columns `name_norm`, `brand_norm`, `category_norm`.
 
-**`product_variants`**: `id`, `product_id` (FK, cascade delete), `external_variant_key` (unique; the source `Product ID`), `size_label` (null), `servings` (null), `price` (null, non-negative check), `currency`, `flavors` (JSON list), `flavors_norm` (null), `description` (null), `ingredients` (null), `specifications` (null), `suitable_for` (null), `warnings` (null), `product_url` (null), `is_active`, `source_updated_at` (null).
+**`product_variants`**: `id`, `product_id` (FK, cascade delete), `external_variant_key` (unique; the source `Product ID`), `size_label` (null), `servings` (null), `price` (null, non-negative check), `currency`, `flavors` (JSON list), `flavors_norm` (null), `description` (null), `ingredients` (null), `specifications` (null), `suitable_for` (null), `warnings` (null), `product_url` (null), `is_active`, `updated_at`, `source_updated_at` (null).
 
 > One product is one (`brand_key`, normalized name) pair; **one source row is one variant**. Size, price, currency, flavor, SKU, and `product_url` live on the variant, so a product never holds several prices.
 > `is_active` does not mean in stock.
+> `updated_at` on `products` and `product_variants` means **last import**, not last content change: the importer sets it on every upsert, even when no field changed, so it measures catalog and price freshness.
 > Missing source values stay `NULL`; a price range is stored as `NULL` with a row warning (Section 6.3).
 >
 > The catalog has no supplement-facts model. Active-ingredient quantities, caffeine or stimulant content, allergens, and quality certifications are not stored, so the tools must report them as unavailable rather than invent them. Adding them is a future schema change outside this review: a `variant_nutrients` table (`variant_id`, nutrient, amount, unit) plus structured caffeine/stimulant and certification fields. Manufacturer usage, warnings, and contraindications use the existing `warnings` and `suitable_for` text only when the source provides them.
