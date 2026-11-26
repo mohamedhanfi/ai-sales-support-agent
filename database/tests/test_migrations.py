@@ -105,4 +105,8 @@ def test_migration_adds_the_api_and_freshness_columns(
     assert "blocked_reason" in _columns(database, "ai_runs")
     assert "updated_at" in _columns(database, "products")
     assert "updated_at" in _columns(database, "product_variants")
-    assert "ck_conversations_channel" in _ddl(database, "conversations")
+    conversations_ddl = _ddl(database, "conversations")
+    assert "ck_conversations_channel" in conversations_ddl
+    assert "ck_conversations_priority" in conversations_ddl
+    assert "ck_conversations_status" in conversations_ddl
+    assert "ck_handoff_events_priority" in _ddl(database, "handoff_events")

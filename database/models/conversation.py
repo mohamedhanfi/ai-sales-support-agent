@@ -22,6 +22,9 @@ STATES = ("AI_HANDLING", "NEEDS_ATTENTION", "HUMAN_HANDLING", "RESOLVED")
 # Valid channels (SID 7.1).
 CHANNELS = ("website", "whatsapp")
 
+# Valid conversation priorities (SID 4.3).
+PRIORITIES = ("URGENT", "MEDIUM", "NORMAL")
+
 
 class Conversation(Base):
     """One conversation between a customer and the store (AI or human)."""
@@ -35,6 +38,10 @@ class Conversation(Base):
         CheckConstraint(
             "channel IN ('website', 'whatsapp')",
             name="ck_conversations_channel",
+        ),
+        CheckConstraint(
+            "priority IN ('URGENT', 'MEDIUM', 'NORMAL')",
+            name="ck_conversations_priority",
         ),
         Index("ix_conversations_status", "status"),
         Index("ix_conversations_updated_at", "updated_at"),
@@ -92,4 +99,4 @@ class Conversation(Base):
     )
 
 
-__all__ = ["Conversation", "STATES", "CHANNELS"]
+__all__ = ["Conversation", "STATES", "CHANNELS", "PRIORITIES"]

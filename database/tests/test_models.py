@@ -4,7 +4,15 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from database.models import Faq, Product, ProductVariant, StorePolicy, User
+from database.models import (
+    Conversation,
+    Customer,
+    Faq,
+    Product,
+    ProductVariant,
+    StorePolicy,
+    User,
+)
 
 
 def _product(**overrides) -> Product:
@@ -139,3 +147,45 @@ def test_faq_round_trip(session: Session) -> None:
     stored = session.query(Faq).one()
     assert stored.question == "Q?"
     assert stored.is_active is True
+
+
+def test_conversation_priority_is_constrained(session: Session) -> None:
+    customer = Customer(display_name="Demo")
+    session.add(customer)
+    session.flush()
+
+    session.add(
+        Conversation(
+            customer_id=customer.id,
+            channel="website",
+            priority="HIGH",
+        )
+    )
+    with pytest.raises(IntegrityError):
+        session.commit()
+
+
+def test_conversation_priority_accepts_sid_values_and_null(session: Session) -> None:
+    customer = Customer(display_name="Demo")
+    session.add(customer)
+    session.flush()
+
+    session.add_all(
+        [
+            Conversation(
+                customer_id=customer.id, channel="website", priority="URGENT"
+            ),
+            Conversation(
+                customer_id=customer.id, channel="website", priority="MEDIUM"
+            ),
+            Conversation(
+                customer_id=customer.id, channel="website", priority="NORMAL"
+            ),
+            Conversation(
+                customer_id=customer.id, channel="website", priority=None
+            ),
+        ]
+    )
+    session.commit()
+
+    assert session.query(Conversation).count() == 4
