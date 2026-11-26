@@ -30,6 +30,7 @@ from backend.ingestion.prices import parse_price
 from backend.ingestion.urls import validate_product_url
 from backend.ingestion.values import clean_text, is_placeholder
 from database.models import Product, ProductVariant
+from database.models.base import utcnow
 from database.search.catalog_config import (
     CategoryIndex,
     load_brand_aliases,
@@ -150,6 +151,7 @@ class ProductRecord:
             "brand": self.brand,
             "brand_en": self.brand_en,
             "brand_key": self.brand_key,
+            "brand_norm": normalize(self.brand),
             "category_key": self.category_key,
             "category_ar": self.category_ar,
             "category_norm": self.category_norm,
@@ -925,6 +927,7 @@ def import_records(
     dry_run: bool = False,
 ) -> ImportTotals:
     totals = ImportTotals(rows=len(records))
+    now = utcnow()
 
     for record in records:
         existing = session.scalar(
@@ -936,7 +939,7 @@ def import_records(
             totals.imported += 1
             if dry_run:
                 continue
-            product = Product(**record.fields())
+            product = Product(**record.fields(), updated_at=now)
             session.add(product)
         else:
             totals.updated += 1
@@ -944,6 +947,7 @@ def import_records(
                 continue
             for key, value in record.fields().items():
                 setattr(existing, key, value)
+            existing.updated_at = now
             session.execute(
                 delete(ProductVariant).where(
                     ProductVariant.product_id == existing.id
@@ -956,7 +960,9 @@ def import_records(
             for variant in record.variants:
                 session.add(
                     ProductVariant(
-                        product_id=product.id, **_variant_values(variant)
+                        product_id=product.id,
+                        updated_at=now,
+                        **_variant_values(variant),
                     )
                 )
 

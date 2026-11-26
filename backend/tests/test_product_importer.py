@@ -140,6 +140,7 @@ def test_load_groups_variants_and_parses_fields(workbook: Path) -> None:
     whey = next(record for record in records if record.name == "واي بروتين")
     assert whey.brand == "DemoLab"
     assert whey.brand_en == "DemoLab"
+    assert whey.fields()["brand_norm"] == "demolab"
     assert whey.category_key == "whey_protein"
     assert whey.category_ar == "منتجات واي بروتين"
     assert whey.subtypes == ["whey"]
@@ -346,6 +347,39 @@ def test_import_replace_and_dry_run(session: Session, workbook: Path) -> None:
     session.commit()
     assert report.totals.imported == 2
     assert session.query(ProductVariant).count() == 3
+
+
+def test_import_sets_updated_at_on_insert_and_update(
+    session: Session, workbook: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime
+
+    stamps = iter([datetime(2026, 1, 1), datetime(2026, 2, 1)])
+    monkeypatch.setattr(product_importer, "utcnow", lambda: next(stamps))
+
+    import_products(session, workbook, replace=True)
+    session.commit()
+    first_products = {
+        product.updated_at for product in session.query(Product).all()
+    }
+    first_variants = {
+        variant.updated_at for variant in session.query(ProductVariant).all()
+    }
+    assert first_products == {datetime(2026, 1, 1)}
+    assert first_variants == {datetime(2026, 1, 1)}
+
+    # The upsert path (no --replace) refreshes the timestamp too.
+    import_products(session, workbook)
+    session.commit()
+    session.expire_all()
+    second_products = {
+        product.updated_at for product in session.query(Product).all()
+    }
+    second_variants = {
+        variant.updated_at for variant in session.query(ProductVariant).all()
+    }
+    assert second_products == {datetime(2026, 2, 1)}
+    assert second_variants == {datetime(2026, 2, 1)}
 
 
 def test_clean_outputs_are_written(
