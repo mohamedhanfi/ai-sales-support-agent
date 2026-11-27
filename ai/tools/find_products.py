@@ -81,9 +81,9 @@ def find_products(
         limit=page_limit,
     )
     window = list(page.items)
-    # The search layer compares every match against every query token; a page
-    # alone cannot answer that (one page can be all-token while the rest are
-    # not, or the reverse).
+    # The search layer compares every match against every query concept; a
+    # page alone cannot answer that (one page can be all-token while the rest
+    # are not, or the reverse).
     match_mode = "all" if page.matched_all_tokens else "any"
     total = page.total
     payload = page_payload(
@@ -93,6 +93,7 @@ def find_products(
         total=total,
     )
     payload["match_mode"] = match_mode
+    payload["unmatched_tokens"] = list(page.unmatched_tokens)
     return ToolResult(
         name="find_products",
         arguments={

@@ -24,8 +24,11 @@ def _add_product(
     name: str,
     *,
     brand: str = "DemoLab",
+    brand_en: str | None = None,
     brand_key: str = "demolab",
+    brand_norm: str | None = None,
     category_key: str = "whey_protein",
+    category_norm: str | None = None,
     subtypes: tuple[str, ...] = ("whey",),
     price: str | None = "100",
     size_label: str | None = "1 kg",
@@ -38,14 +41,15 @@ def _add_product(
         external_product_key=f"{brand_key}:{normalize(name)}",
         name=name,
         brand=brand,
+        brand_en=brand_en,
         brand_key=brand_key,
         category_key=category_key,
         category_ar="منتجات واي بروتين",
         subtypes=list(subtypes),
         is_active=is_active,
         name_norm=normalize(name),
-        brand_norm=normalize(brand),
-        category_norm=normalize(category_key.replace("_", " ")),
+        brand_norm=brand_norm or normalize(brand),
+        category_norm=category_norm or normalize(category_key.replace("_", " ")),
         variants=[
             ProductVariant(
                 external_variant_key=external_variant_key
@@ -255,7 +259,7 @@ def test_search_pages_do_not_skip_or_duplicate_products(session: Session) -> Non
     assert len(set(seen)) == 12
 
 
-def test_search_page_marks_full_token_matches_from_the_whole_result_set(
+def test_search_page_restricts_to_full_token_matches(
     session: Session,
 ) -> None:
     complete = _add_product(
@@ -265,15 +269,28 @@ def test_search_page_marks_full_token_matches_from_the_whole_result_set(
 
     page = search_products_page(session, "كرياتين مونوهيدرات", limit=1)
 
-    assert page.total == 2
+    # All-token first: the partial match is not part of the result set.
+    assert page.total == 1
     assert page.items[0].product_id == complete.id
-    # One page holds only the complete match; the other row still misses a
-    # token, so the result set is not an all-token match.
-    assert page.matched_all_tokens is False
+    assert page.matched_all_tokens is True
+    assert page.unmatched_tokens == ()
 
     single = search_products_page(session, "مونوهيدرات")
     assert single.total == 1
     assert single.matched_all_tokens is True
+
+
+def test_search_page_falls_back_to_any_token_matches(
+    session: Session,
+) -> None:
+    _add_product(session, "كرياتين مونوهيدرات", category_key="creatine")
+    _add_product(session, "كرياتين", category_key="creatine")
+
+    page = search_products_page(session, "كرياتين زانثين")
+
+    assert page.total == 2
+    assert page.matched_all_tokens is False
+    assert page.unmatched_tokens == ("زانثين",)
 
 
 def test_brand_page_paginates_and_excludes_inactive_products(

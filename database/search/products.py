@@ -15,11 +15,15 @@ from sqlalchemy.orm import Session, selectinload
 
 from database.models import Product, ProductVariant
 from database.search.catalog_config import load_categories
-from database.search.normalize import normalize, tokenize
-from database.search.synonyms import get_synonyms
+from database.search.query import parse_query
 
 NAME_WEIGHT = 3
 BRAND_CATEGORY_WEIGHT = 2
+# The whole query is more than the sum of its tokens: an exact brand phrase
+# should beat a product that only shares one word with it, and an exact name
+# phrase should beat the same tokens in a different order.
+BRAND_PHRASE_BONUS = 6
+NAME_PHRASE_BONUS = 4
 DEFAULT_LIMIT = 5
 # Mirrored by ``ai.tools.base.HARD_LIMIT``; a test keeps the two in sync.
 MAX_LIMIT = 15
@@ -75,9 +79,25 @@ class ProductPage:
     items: tuple[ProductResult, ...]
     total: int
     offset: int = 0
-    # True when every match for the query matched every search token, so the
-    # tool can report ``match_mode`` without guessing from one page.
+    # True when the result set was restricted to products that matched every
+    # search concept (the all-token pass). The tool reports this as
+    # ``match_mode`` without guessing from one page.
     matched_all_tokens: bool = False
+    # Concepts from the query that matched nothing in the searched scope.
+    # They are reported so the model can say which qualifier it ignored.
+    unmatched_tokens: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class _SearchQuery:
+    """Ranked inner SELECT plus the pieces needed to explain the result."""
+
+    inner: str
+    params: dict[str, object]
+    term_count: int
+    token_conditions: tuple[str, ...]
+    surfaces: tuple[str, ...]
+    filter_sql: str
 
 
 @dataclass(frozen=True)
@@ -105,7 +125,38 @@ def escape_like(value: str) -> str:
 
 
 def like_pattern(value: str) -> str:
+    """Legacy substring pattern, kept for callers outside the search path."""
+
     return f"%{escape_like(value)}%"
+
+
+def word_like_pattern(value: str) -> str:
+    """Match ``value`` at a word boundary, never in the middle of a word.
+
+    The column is padded with spaces in SQL, so ``"% term%"`` means "a space,
+    then the term, then anything". ``بري`` therefore matches ``بري ورك`` but
+    not the middle of ``سبريد``.
+
+    Terms shorter than four characters are matched as whole words. Arabic
+    words of that length are usually prefixes of longer names (``ماس`` is a
+    prefix of ``ماسل``), so a prefix match would widen the query instead of
+    narrowing it. Longer terms keep the useful prefix tolerance (``كرياتين``
+    still matches ``كرياتينات``).
+    """
+
+    escaped = escape_like(value)
+    if len(value) < 4:
+        return f"% {escaped} %"
+    return f"% {escaped}%"
+
+
+def arabic_article_pattern(value: str) -> str:
+    """Match an Arabic word that carries the definite article ``ال``."""
+
+    escaped = escape_like(value)
+    if len(value) < 4:
+        return f"% ال{escaped} %"
+    return f"% ال{escaped}%"
 
 
 def _to_decimal(value: object) -> Decimal | None:
@@ -171,7 +222,30 @@ def _product_result(
 
 
 def _conditions(column: str, keys: list[str]) -> str:
-    return " OR ".join(f"{column} LIKE :{key} ESCAPE '\\'" for key in keys)
+    return " OR ".join(
+        f"(' ' || {column} || ' ') LIKE :{key} ESCAPE '\\'" for key in keys
+    )
+
+
+def _term_keys(
+    prefix: str, terms: tuple[str, ...], params: dict[str, object]
+) -> list[str]:
+    """Register LIKE parameters for one concept and return their names.
+
+    Each term is matched at a word start. Arabic terms also get a variant that
+    accepts the definite article, so ``كرياتين`` matches ``الكرياتين``.
+    """
+
+    keys: list[str] = []
+    for index, term in enumerate(terms):
+        key = f"{prefix}_{index}"
+        params[key] = word_like_pattern(term)
+        keys.append(key)
+        if not term.isascii():
+            article_key = f"{key}_al"
+            params[article_key] = arabic_article_pattern(term)
+            keys.append(article_key)
+    return keys
 
 
 def _search_sql(
@@ -180,29 +254,25 @@ def _search_sql(
     category_key: str | None,
     subtype: str | None,
     max_price: Decimal | int | float | str | None,
-) -> tuple[str, dict[str, object], int] | None:
+) -> _SearchQuery | None:
     """Build the ranked inner SELECT.
 
-    Returns the SQL, its parameters and the number of query tokens that can
-    actually be matched, or ``None`` when the query has no usable tokens.
+    Returns the SQL, its parameters, the number of search concepts and the
+    pieces needed to explain the result, or ``None`` when the query has no
+    usable concepts after stopword and phrase handling.
     """
 
-    tokens = tokenize(query)
-    if not tokens:
+    terms = parse_query(query)
+    if not terms:
         return None
 
     params: dict[str, object] = {}
     score_parts: list[str] = []
     matched_parts: list[str] = []
+    token_conditions: list[str] = []
 
-    for token_index, token in enumerate(tokens):
-        variants = get_synonyms().expand(token)
-        if not variants:
-            continue
-        keys = [f"t{token_index}_{index}" for index in range(len(variants))]
-        for key, variant in zip(keys, variants):
-            params[key] = like_pattern(variant)
-
+    for term_index, term in enumerate(terms):
+        keys = _term_keys(f"q{term_index}", term.alternatives, params)
         name_cond = _conditions("p.name_norm", keys)
         brand_cond = _conditions("p.brand_norm", keys)
         category_cond = _conditions("p.category_norm", keys)
@@ -215,9 +285,43 @@ def _search_sql(
             "ELSE 0 END"
         )
         matched_parts.append(f"CASE WHEN ({all_cond}) THEN 1 ELSE 0 END")
+        token_conditions.append(all_cond)
 
-    if not score_parts:
-        return None
+    # A phrase query is more specific than its words. The bonus uses the query
+    # phrase and every multi-word synonym alternative, so ``فيتامين د`` still
+    # rewards the name ``فيتامين D3`` even though the spelling differs. A bare
+    # single-word query with no multi-word alternative keeps the documented
+    # 3/2 weights.
+    bonus_phrases: list[str] = []
+    phrase = " ".join(term.surface for term in terms)
+    if len(terms) > 1 or " " in phrase:
+        bonus_phrases.append(phrase)
+    for term in terms:
+        bonus_phrases.extend(
+            alternative
+            for alternative in term.alternatives
+            if " " in alternative
+        )
+    if bonus_phrases:
+        bonus_keys: list[str] = []
+        for index, bonus_phrase in enumerate(dict.fromkeys(bonus_phrases)):
+            key = f"bonus_{index}"
+            params[key] = f"% {escape_like(bonus_phrase)} %"
+            bonus_keys.append(key)
+        brand_bonus = " OR ".join(
+            f"(' ' || p.brand_norm || ' ') LIKE :{key} ESCAPE '\\'"
+            for key in bonus_keys
+        )
+        name_bonus = " OR ".join(
+            f"(' ' || p.name_norm || ' ') LIKE :{key} ESCAPE '\\'"
+            for key in bonus_keys
+        )
+        score_parts.append(
+            "CASE "
+            f"WHEN ({brand_bonus}) THEN {BRAND_PHRASE_BONUS} "
+            f"WHEN ({name_bonus}) THEN {NAME_PHRASE_BONUS} "
+            "ELSE 0 END"
+        )
 
     filters: list[str] = []
     if category_key:
@@ -247,7 +351,14 @@ def _search_sql(
         FROM products p
         WHERE p.is_active = 1{filter_sql}
     """
-    return inner, params, len(score_parts)
+    return _SearchQuery(
+        inner=inner,
+        params=params,
+        term_count=len(terms),
+        token_conditions=tuple(token_conditions),
+        surfaces=tuple(term.surface for term in terms),
+        filter_sql=filter_sql,
+    )
 
 
 def _bind_search(statement, params: dict[str, object]):
@@ -291,6 +402,59 @@ def _hydrate(session: Session, rows) -> list[ProductResult]:
     return results
 
 
+def _match_counts(session: Session, built: _SearchQuery) -> tuple[int, int]:
+    """Return ``(any_token_matches, all_token_matches)`` for the whole scope."""
+
+    statement = _bind_search(
+        text(
+            f"""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(
+                       CASE WHEN matched_tokens >= :required_tokens
+                            THEN 1 ELSE 0 END
+                   ), 0) AS full_matches
+            FROM ({built.inner}) AS ranked
+            WHERE score > 0
+            """
+        ),
+        built.params,
+    )
+    row = session.execute(
+        statement,
+        {**built.params, "required_tokens": built.term_count},
+    ).one()
+    return int(row[0] or 0), int(row[1] or 0)
+
+
+def _unmatched_tokens(
+    session: Session, built: _SearchQuery
+) -> tuple[str, ...]:
+    """Return query concepts that match no product in the searched scope."""
+
+    if not built.token_conditions:
+        return ()
+    columns = ", ".join(
+        f"MAX(CASE WHEN {condition} THEN 1 ELSE 0 END) AS t{index}"
+        for index, condition in enumerate(built.token_conditions)
+    )
+    statement = _bind_search(
+        text(
+            f"""
+            SELECT {columns}
+            FROM products p
+            WHERE p.is_active = 1{built.filter_sql}
+            """
+        ),
+        built.params,
+    )
+    row = session.execute(statement, built.params).one()
+    return tuple(
+        surface
+        for index, surface in enumerate(built.surfaces)
+        if not int(row[index] or 0)
+    )
+
+
 def search_products(
     session: Session,
     query: str,
@@ -302,38 +466,24 @@ def search_products(
 ) -> list[ProductResult]:
     """Return active products matching ``query``, best match first.
 
-    Each query token is expanded through the synonym file. A product's score is
-    the sum of the best location weight per token (name 3, brand/category 2).
-    Products that match every token come first, then score, then name.
+    Query concepts are expanded through the synonym file. Multi-token queries
+    are restricted to products that match every concept; when no product does,
+    the search falls back to any-concept matches. A product's score is the sum
+    of the best location weight per concept (name 3, brand/category 2) plus an
+    exact phrase bonus.
     """
 
     if limit <= 0:
         return []
-    built = _search_sql(
+    page = search_products_page(
+        session,
         query,
         category_key=category_key,
         subtype=subtype,
         max_price=max_price,
+        limit=limit,
     )
-    if built is None:
-        return []
-    inner, params, _token_count = built
-    statement = _bind_search(
-        text(
-            f"""
-            SELECT id, score, matched_tokens
-            FROM ({inner}) AS ranked
-            WHERE score > 0
-            ORDER BY matched_tokens DESC, score DESC, name_norm ASC, id ASC
-            LIMIT :limit
-            """
-        ),
-        params,
-    )
-    rows = session.execute(
-        statement, {**params, "limit": min(int(limit), MAX_LIMIT)}
-    ).mappings().all()
-    return _hydrate(session, rows)
+    return list(page.items)
 
 
 def search_products_page(
@@ -346,7 +496,14 @@ def search_products_page(
     offset: int = 0,
     limit: int = DEFAULT_LIMIT,
 ) -> ProductPage:
-    """Return one page of ranked search matches plus the real total."""
+    """Return one page of ranked search matches plus the real total.
+
+    The result set is all-token first: if any product matches every concept,
+    only those products are returned and ``matched_all_tokens`` is true.
+    Otherwise the any-token matches are returned. ``unmatched_tokens`` names
+    the concepts that matched nothing in the searched scope, so the model can
+    say which qualifier it had to ignore.
+    """
 
     offset = max(0, int(offset))
     limit = max(0, min(int(limit), MAX_LIMIT))
@@ -358,55 +515,49 @@ def search_products_page(
     )
     if built is None:
         return ProductPage(items=(), total=0, offset=offset)
-    inner, params, token_count = built
 
-    # Count every match, and how many of them matched all query tokens. The
-    # second number is what the tool reports as ``match_mode``: a single page
-    # cannot answer that question for the whole result set.
-    count_statement = _bind_search(
-        text(
-            f"""
-            SELECT COUNT(*) AS total,
-                   COALESCE(SUM(
-                       CASE WHEN matched_tokens >= :required_tokens
-                            THEN 1 ELSE 0 END
-                   ), 0) AS full_matches
-            FROM ({inner}) AS ranked
-            WHERE score > 0
-            """
-        ),
-        params,
-    )
-    total_row = session.execute(
-        count_statement,
-        {**params, "required_tokens": token_count},
-    ).one()
-    total = int(total_row[0] or 0)
-    full_matches = int(total_row[1] or 0)
-    if total == 0:
-        return ProductPage(items=(), total=0, offset=offset)
-    matched_all_tokens = token_count > 0 and full_matches >= total
+    total_any, total_all = _match_counts(session, built)
+    matched_all_tokens = total_all > 0
+    total = total_all if matched_all_tokens else total_any
+    unmatched_tokens = _unmatched_tokens(session, built)
 
+    if total == 0 or limit == 0:
+        return ProductPage(
+            items=(),
+            total=total,
+            offset=offset,
+            matched_all_tokens=matched_all_tokens,
+            unmatched_tokens=unmatched_tokens,
+        )
+
+    min_tokens = built.term_count if matched_all_tokens else 1
     statement = _bind_search(
         text(
             f"""
             SELECT id, score, matched_tokens
-            FROM ({inner}) AS ranked
-            WHERE score > 0
+            FROM ({built.inner}) AS ranked
+            WHERE score > 0 AND matched_tokens >= :min_tokens
             ORDER BY matched_tokens DESC, score DESC, name_norm ASC, id ASC
             LIMIT :limit OFFSET :offset
             """
         ),
-        params,
+        built.params,
     )
     rows = session.execute(
-        statement, {**params, "limit": limit, "offset": offset}
+        statement,
+        {
+            **built.params,
+            "min_tokens": min_tokens,
+            "limit": limit,
+            "offset": offset,
+        },
     ).mappings().all()
     return ProductPage(
         items=tuple(_hydrate(session, rows)),
         total=total,
         offset=offset,
         matched_all_tokens=matched_all_tokens,
+        unmatched_tokens=unmatched_tokens,
     )
 
 
@@ -696,15 +847,18 @@ def get_details(session: Session, variant_id: int) -> VariantDetails | None:
 
 
 __all__ = [
+    "BRAND_PHRASE_BONUS",
     "BrandPage",
     "BrandSummary",
     "CategorySummary",
     "DEFAULT_LIMIT",
     "MAX_LIMIT",
+    "NAME_PHRASE_BONUS",
     "ProductPage",
     "ProductResult",
     "VariantDetails",
     "VariantResult",
+    "arabic_article_pattern",
     "escape_like",
     "get_details",
     "get_product",
@@ -717,4 +871,5 @@ __all__ = [
     "parse_budget",
     "search_products",
     "search_products_page",
+    "word_like_pattern",
 ]

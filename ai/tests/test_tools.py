@@ -444,14 +444,24 @@ def test_find_products_reports_match_mode_from_the_search_layer(
     )
     session.commit()
 
+    # All-token first: the partial match is dropped while a complete match
+    # exists, so the page reports "all" even with limit=1.
     partial = find_products(session, "كرياتين مونوهيدرات", limit=1)
-    assert partial.data["match_mode"] == "any"
+    assert partial.data["match_mode"] == "all"
+    assert partial.data["total_matches"] == 1
+    assert partial.data["unmatched_tokens"] == []
 
     complete = find_products(session, "كرياتين مونوهيدرات")
-    assert complete.data["match_mode"] == "any"
+    assert complete.data["match_mode"] == "all"
 
     single = find_products(session, "مونوهيدرات")
     assert single.data["match_mode"] == "all"
+
+    # No product matches every concept, so the search falls back to any-token
+    # matches and names the qualifier it could not use.
+    fallback = find_products(session, "كرياتين زانثين")
+    assert fallback.data["match_mode"] == "any"
+    assert fallback.data["unmatched_tokens"] == ["زانثين"]
 
 
 def test_list_products_default_fifteen_and_final_page(session: Session) -> None:
