@@ -163,6 +163,10 @@ def test_brand_alias_merge_and_flavor_split(workbook: Path) -> None:
     assert isolate.brand_key == "muscle_add"
     assert isolate.variants[0].flavors == ["شوكليت و فانيليا"]
     assert metadata.brand_merges == []
+    # The search column carries every approved spelling, not only Arabic.
+    assert isolate.fields()["brand_norm"] == (
+        "ماسل ادد muscle add ماسل اد ماسلاد ماسيل ادد ماصل ادد muscleadd"
+    )
 
 
 def test_repeated_brand_labels_are_reported_as_merges(tmp_path: Path) -> None:

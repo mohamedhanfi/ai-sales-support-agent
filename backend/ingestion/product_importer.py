@@ -33,6 +33,7 @@ from database.models import Product, ProductVariant
 from database.models.base import utcnow
 from database.search.catalog_config import (
     CategoryIndex,
+    brand_search_text,
     load_brand_aliases,
     load_categories,
     load_subtype_rules,
@@ -141,6 +142,7 @@ class ProductRecord:
     category_norm: str | None
     subtypes: list[str]
     is_active: bool
+    brand_norm: str = ""
     variants: list[VariantRecord] = field(default_factory=list)
 
     def fields(self) -> dict[str, Any]:
@@ -151,7 +153,7 @@ class ProductRecord:
             "brand": self.brand,
             "brand_en": self.brand_en,
             "brand_key": self.brand_key,
-            "brand_norm": normalize(self.brand),
+            "brand_norm": self.brand_norm or normalize(self.brand),
             "category_key": self.category_key,
             "category_ar": self.category_ar,
             "category_norm": self.category_norm,
@@ -684,6 +686,12 @@ def load_xlsx_records(
                 category_norm=first["category_norm"],
                 subtypes=first["subtypes"],
                 is_active=any(variant.is_active for variant in variants),
+                brand_norm=brand_search_text(
+                    brand_display[first["brand_key"]][0],
+                    brand_display[first["brand_key"]][1],
+                    first["brand_key"],
+                    aliases,
+                ),
                 variants=variants,
             )
         )

@@ -135,6 +135,34 @@ class BrandAliasIndex:
         return None
 
 
+def brand_search_text(
+    brand: str,
+    brand_en: str | None,
+    brand_key: str,
+    aliases: BrandAliasIndex | None = None,
+) -> str:
+    """Build the normalized searchable text for one brand.
+
+    The derived ``products.brand_norm`` column has to answer every spelling a
+    customer may use: the Arabic display name, the English name, the stable
+    key and every approved alias. Deduplication keeps the value stable across
+    imports; order follows the alias file so diffs stay readable.
+    """
+
+    parts: list[str] = [brand, brand_en or "", brand_key.replace("_", " ")]
+    alias = aliases.by_key.get(brand_key) if aliases is not None else None
+    if alias is not None:
+        parts.extend(alias.aliases)
+        parts.extend((alias.brand, alias.brand_en))
+
+    seen: list[str] = []
+    for part in parts:
+        normalized = normalize(part)
+        if normalized and normalized not in seen:
+            seen.append(normalized)
+    return " ".join(seen)
+
+
 def _read_yaml(path: Path) -> dict[str, Any]:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(data, dict):
@@ -246,6 +274,7 @@ __all__ = [
     "SUBTYPE_RULES_PATH",
     "SubtypeIndex",
     "SubtypeRule",
+    "brand_search_text",
     "load_brand_aliases",
     "load_categories",
     "load_subtype_rules",
