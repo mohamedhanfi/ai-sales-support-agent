@@ -1,0 +1,112 @@
+# Query stopwords for product search (SID 6.4).
+#
+# Only query tokens are filtered. Indexed catalog text is left untouched, so a
+# product whose name contains a stopword still matches on its other words.
+#
+# Keep this list small and focused on request scaffolding (politeness,
+# pronouns, price wording). Never add product nouns such as بروتين, واي,
+# كرياتين, ماس or فيتامين: dropping them would silently widen every search.
+stopwords:
+  ar:
+    - عايز
+    - عاوز
+    - عايزه
+    - عايزة
+    - عاوزة
+    - عايزين
+    - عاوزين
+    - محتاج
+    - محتاجه
+    - محتاجة
+    - محتاجين
+    - ممكن
+    - لو
+    - سمحت
+    - فضلك
+    - ياريت
+    - عندكم
+    - عندك
+    - عندنا
+    - فيه
+    - فيها
+    - هل
+    - يا
+    - انا
+    - أنا
+    - انت
+    - أنت
+    - اريد
+    - أريد
+    - سعر
+    - سعره
+    - سعرها
+    - اسعار
+    - أسعار
+    - بكام
+    - كام
+    - ايه
+    - إيه
+    - ايش
+    - فين
+    - ازاي
+    - إزاي
+    - ليه
+    - امتي
+    - مين
+    - هو
+    - هي
+    - ده
+    - دي
+    - دا
+    - كده
+    - كدا
+    - بس
+    - كمان
+    - برضه
+    - شوية
+    - في
+    - من
+    - على
+    - عن
+    - مع
+    - بعد
+    - قبل
+    - او
+    - أو
+    - و
+    - اللي
+    - الي
+  en:
+    - the
+    - a
+    - an
+    - for
+    - of
+    - to
+    - in
+    - on
+    - and
+    - or
+    - is
+    - are
+    - do
+    - does
+    - you
+    - have
+    - i
+    - want
+    - need
+    - please
+    - price
+    - prices
+    - cost
+    - how
+    - much
+    - what
+    - which
+    - with
+    - me
+    - my
+    - some
+    - any
+    - at

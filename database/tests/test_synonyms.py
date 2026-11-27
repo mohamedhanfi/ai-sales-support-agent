@@ -7,9 +7,9 @@ from database.search.synonyms import (
 )
 
 
-def test_shipped_synonyms_have_eighteen_groups() -> None:
+def test_shipped_synonyms_have_nineteen_groups() -> None:
     index = load_synonyms(DEFAULT_SYNONYMS_PATH)
-    assert len(index.groups) == 18
+    assert len(index.groups) == 19
 
 
 def test_expansion_is_symmetric_for_arabic_and_english() -> None:
@@ -32,9 +32,10 @@ def test_group_lookup_normalizes_input() -> None:
     assert index.group_of("WHEY") == "protein"
 
 
-def test_multi_word_terms_do_not_break_token_expansion() -> None:
+def test_multi_word_terms_are_indexed_as_phrases() -> None:
     index = get_synonyms()
-    # "واي بروتين" is listed for documentation but expands token by token.
+    # Multi-word terms are phrase synonyms; token expansion still works.
+    assert index.phrase_group("واي بروتين") == "protein"
     assert "واي" in index.expand("واي بروتين".split()[0])
 
 

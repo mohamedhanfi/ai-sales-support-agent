@@ -1,9 +1,10 @@
 # Product search synonyms (Arabic / English / common Arabizi).
 #
 # Terms are normalized at load time with database.search.normalize.normalize,
-# so write them in their natural spelling. Multi-word terms are kept for
-# documentation and future phrase matching; token expansion uses the
-# single-word terms.
+# so write them in their natural spelling. Multi-word terms are phrase
+# synonyms: the query parser consumes the longest phrase before tokenizing, so
+# "بري ورك" is one concept and cannot match inside "سبريد". Groups are
+# equivalence groups only (whey belongs with protein; whey is not creatine).
 #
 # This file must never contain store-specific names or identifiers.
 
@@ -58,6 +59,7 @@ groups:
     terms:
       - محفزات الطاقة
       - محفز طاقة
+      - بري ورك
       - بري ورك اوت
       - pre workout
       - pre-workout
@@ -72,6 +74,19 @@ groups:
       - vitamins
       - vitamin
       - minerals
+
+  # Vitamin D is a specific vitamin, not a synonym for "vitamins". Keeping it
+  # in its own group lets the query stay narrow instead of returning every
+  # multivitamin in the catalog.
+  - name: vitamin_d
+    terms:
+      - فيتامين د
+      - فيتامين دي
+      - فيتامين d
+      - فيتامين d3
+      - vitamin d
+      - vitamin d3
+      - d3
 
   - name: carbs
     terms:

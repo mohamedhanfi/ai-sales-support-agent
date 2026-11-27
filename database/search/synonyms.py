@@ -15,10 +15,17 @@ DEFAULT_SYNONYMS_PATH = Path(__file__).with_name("synonyms.yaml")
 
 @dataclass(frozen=True)
 class SynonymIndex:
-    """Normalized synonym groups and a reverse index for token expansion."""
+    """Normalized synonym groups and reverse indexes for expansion.
+
+    ``groups`` keeps every normalized term, including multi-word phrases.
+    ``term_to_group`` indexes single words for token expansion and
+    ``phrase_to_group`` indexes phrases so a query can recognise ``بري ورك``
+    before it is split into tokens.
+    """
 
     groups: dict[str, tuple[str, ...]]
     term_to_group: dict[str, str]
+    phrase_to_group: dict[str, str]
 
     def expand(self, token: str) -> tuple[str, ...]:
         """Return the token plus every normalized group member."""
@@ -34,7 +41,20 @@ class SynonymIndex:
         return tuple(sorted(members))
 
     def group_of(self, term: str) -> str | None:
-        return self.term_to_group.get(normalize(term))
+        normalized = normalize(term)
+        return self.term_to_group.get(normalized) or self.phrase_to_group.get(
+            normalized
+        )
+
+    def phrase_group(self, phrase: str) -> str | None:
+        """Return the group for a multi-word synonym phrase."""
+
+        return self.phrase_to_group.get(normalize(phrase))
+
+    def group_terms(self, group: str) -> tuple[str, ...]:
+        """Return every normalized term in ``group`` (single words + phrases)."""
+
+        return self.groups.get(group, ())
 
 
 def load_synonyms(path: Path | str = DEFAULT_SYNONYMS_PATH) -> SynonymIndex:
@@ -51,6 +71,7 @@ def load_synonyms(path: Path | str = DEFAULT_SYNONYMS_PATH) -> SynonymIndex:
 
     groups: dict[str, tuple[str, ...]] = {}
     term_to_group: dict[str, str] = {}
+    phrase_to_group: dict[str, str] = {}
 
     for item in raw_groups:
         if not isinstance(item, dict) or "name" not in item or "terms" not in item:
@@ -66,24 +87,28 @@ def load_synonyms(path: Path | str = DEFAULT_SYNONYMS_PATH) -> SynonymIndex:
             term = normalize(str(raw_term))
             if not term:
                 continue
-            if " " in term:
-                # Kept for documentation/future phrase matching; token
-                # expansion only uses single-word terms.
-                continue
-            if term in term_to_group and term_to_group[term] != name:
+            existing = term_to_group.get(term) or phrase_to_group.get(term)
+            if existing is not None and existing != name:
                 raise ValueError(
                     f"term {term!r} appears in both "
-                    f"{term_to_group[term]!r} and {name!r}"
+                    f"{existing!r} and {name!r}"
                 )
             if term not in terms:
                 terms.append(term)
-            term_to_group[term] = name
+            if " " in term:
+                phrase_to_group[term] = name
+            else:
+                term_to_group[term] = name
 
         if not terms:
             raise ValueError(f"synonym group {name!r} has no usable terms")
         groups[name] = tuple(terms)
 
-    return SynonymIndex(groups=groups, term_to_group=term_to_group)
+    return SynonymIndex(
+        groups=groups,
+        term_to_group=term_to_group,
+        phrase_to_group=phrase_to_group,
+    )
 
 
 @lru_cache(maxsize=1)
