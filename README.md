@@ -13,15 +13,17 @@ This is a local demo, not a production multi-tenant setup.
 
 ## Data
 
-The repository is private, so the real catalog is the dataset — but it stays on disk and out of Git:
+The repository is private, so the real catalog is a committed dataset:
 
-- `Data/private/` — the real `Main Products` workbook, the flattened policy/FAQ JSON, the importer's cleaned catalog and report, and DB backups. This is the only dataset the database is built from.
-- `Data/work/` — local reports, diagnostics (gitignored).
+- `Data/source/` — the approved `Main Products` workbook and the policy/FAQ JSON the importers read. This is the only dataset the database is built from.
+- `Data/clean/` — the importer's cleaned catalog (`products_clean.json`) and cleaning report.
+- `Data/private/` — raw exports, store identifiers, and DB backups (gitignored).
+- `Data/work/` — local reports and diagnostics (gitignored).
 - `Data/archive/` — superseded exports kept locally (gitignored).
 
 No synthetic, sample, or demo product data is ever loaded into the database; unit tests use small in-memory fixtures only. The store's real brands and product URLs are kept in the catalog (SID Open Item 6); only the app's own name, logo, and page titles avoid the store identity.
 
-Rebuild the catalog and knowledge base from source:
+Rebuild the catalog and knowledge base from source, then scan the tracked files:
 
 ```bash
 python -m backend.scripts.seed_data

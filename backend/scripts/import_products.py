@@ -3,11 +3,11 @@
 Usage (from the repository root)::
 
     python -m backend.scripts.import_products
-    python -m backend.scripts.import_products --source Data/private/source/main_products.xlsx
+    python -m backend.scripts.import_products --source Data/source/main_products.xlsx
 
 The only accepted source is the approved workbook with the ``Main Products``
 sheet. The script writes an import report under ``Data/work/reports`` and
-refreshes the clean catalog files under ``Data/private/clean``.
+refreshes the clean catalog files under ``Data/clean``.
 """
 
 from __future__ import annotations
@@ -23,9 +23,9 @@ from backend.ingestion.product_importer import (
 )
 from database.session import session_scope
 
-DEFAULT_SOURCE = Path("Data/private/source/main_products.xlsx")
-DEFAULT_CLEAN_JSON = Path("Data/private/clean/products_clean.json")
-DEFAULT_CLEANING_REPORT = Path("Data/private/clean/cleaning_report.md")
+DEFAULT_SOURCE = Path("Data/source/main_products.xlsx")
+DEFAULT_CLEAN_JSON = Path("Data/clean/products_clean.json")
+DEFAULT_CLEANING_REPORT = Path("Data/clean/cleaning_report.md")
 DEFAULT_REPORT_DIR = Path("Data/work/reports")
 
 
@@ -57,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="cleaning report output for workbook sources",
     )
     parser.add_argument(
-        "--no-clean", action="store_true", help="do not write Data/private/clean outputs"
+        "--no-clean", action="store_true", help="do not write Data/clean outputs"
     )
     parser.add_argument(
         "--report-dir",

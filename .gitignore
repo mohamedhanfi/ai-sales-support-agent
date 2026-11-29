@@ -7,13 +7,12 @@ ai/evals/results/
 !.env.example
 frontend/.env.local
 
-# Data layout (SID 12.1)
-# Real store data, identifiers and importer output live only under Data/private/
-# (untracked). Data/source/ and Data/clean/ are legacy paths and stay ignored.
+# Data layout (SID 12.1, 12.6)
+# The repository is private, so the approved source workbook and policy/FAQ
+# JSON are tracked under Data/source/, and the importer output under Data/clean/.
+# Local working data, raw exports, and backups stay out of Git.
 Data/private/
 Data/work/
-Data/source/
-Data/clean/
 Data/archive/
 
 # Local databases and backups

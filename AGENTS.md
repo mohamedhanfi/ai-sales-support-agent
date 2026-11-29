@@ -9,7 +9,7 @@ Rules for anyone (human or coding agent) working in this repository. The source 
 - `README.md` — setup and run commands
 - `Data/source/` — committed real catalog workbook and policy/FAQ JSON (the only dataset)
 - `Data/clean/` — committed importer output and cleaning report
-- `tests/test_real_source.py` — integration test that imports the real workbook
+- `backend/tests/test_real_source.py` — integration test that imports the real workbook
 - `frontend/src/app/playground/page.tsx` — development-only AI playground (never part of a deployment)
 
 ## Execution rules (SID Section 0, condensed)
