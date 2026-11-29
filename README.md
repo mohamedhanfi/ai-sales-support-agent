@@ -1,18 +1,108 @@
 # AI Sales & Customer Operations Agent
 
-An AI system for e-commerce stores that combines customer support and sales assistance over **Website Live Chat** and **WhatsApp Business**. It helps customers understand and compare products, answers questions about prices and store policies, and hands the conversation to a human when needed. The goal is a strong working demo, not a full SaaS: the system starts with a single agent (a small direct tool-calling loop, no agent framework) and a modular design that allows adding agents and channels later without a rebuild. The staff dashboard is Arabic RTL only; the AI and the website widget answer in the customer's language.
+An AI sales and support agent for online supplement stores. It answers from the real catalog, recommends products, and hands the conversation to a human when needed.
 
-This is a local demo, not a production multi-tenant setup.
+> **نبذة بالعربي:** مساعد مبيعات ودعم بالذكاء الاصطناعي لمتجر مكملات. بيرد على العملاء بالمصري والخليجي والإنجليزي من كتالوج المتجر الحقيقي، بيرشّح ويقارن المنتجات، وبيحوّل المحادثة لموظف لما يحتاج (شكوى، سؤال صحي، حالة طلب). لوحة تحكم للموظفين لمتابعة المحادثات.
 
-## Documentation
+## Why use this?
 
-- [Docs/](Docs/) — the implementation document (SID) and the dashboard visual prototype:
-  - [Docs/AI_Sales_Customer_Operations_Agent_SID.md](Docs/AI_Sales_Customer_Operations_Agent_SID.md)
-  - [Docs/dashboard-prototype.html](Docs/dashboard-prototype.html)
-- [AGENTS.md](AGENTS.md) — execution rules, dependency rules, data/git safety rules, and commands.
+- **Answers from real data:** prices, sizes, flavors, and product links come from the imported catalog, never from the model's memory.
+- **Safe by design:** health questions, complaints, and order or payment issues go to a human through fixed rules, not through the model's judgment.
+- **Arabic first:** Egyptian and Gulf Arabic, Arabizi, and English.
+- **Human in the loop:** staff take over from the dashboard, reply, and hand the chat back to the AI.
+- **Cheap to run:** free-tier LLM with an automatic fallback model, and a daily call cap.
+
+## Status
+
+| Area | State |
+|---|---|
+| Catalog import and search (Arabic normalization, synonyms, brand aliases) | Working |
+| AI agent: rules, tools, output guard, model fallback | Working (try it in the playground) |
+| Conversation backend: state machine, job queue, worker, handoff | Working, covered by tests |
+| Staff dashboard: login and inbox (API-backed) | Working |
+| Dashboard products and analytics pages | Demo data for now |
+| Agent-led conversation flow and the new prompt | In progress |
+| Website chat widget and WhatsApp channel | Planned (nothing yet feeds messages into the queue) |
+
+## Quick start
+
+Prerequisites: Python 3.11+ and Node.js 20+ (check the exact versions in `requirements.txt` and `frontend/package.json`), and an API key for the LLM provider set in `.env` (Gemini free tier or OpenRouter). SQLite is bundled; no Docker or Redis.
+
+```bash
+# 1. Backend setup
+python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt -r requirements-dev.txt
+cp .env.example .env                                     # then fill in your key and a SESSION_SECRET
+
+# 2. Database and data
+alembic -c database/alembic.ini upgrade head
+python -m backend.scripts.seed_owner                     # needs SEED_OWNER_EMAIL / SEED_OWNER_PASSWORD in .env
+python -m backend.scripts.seed_data                      # imports the catalog and policies
+
+# 3. Run
+uvicorn backend.main:app --reload                        # API on http://localhost:8000
+cd frontend && npm install && npm run dev                # UI on http://localhost:3000
+```
+
+Open `http://localhost:3000/playground` to chat with the agent. If the model name is wrong, run `python -m backend.scripts.check_llm`.
+
+## Configuration
+
+Copy `.env.example` to `.env` (never commit it). The important groups:
+
+| Group | Variables |
+|---|---|
+| App and database | `APP_ENV`, `DATABASE_URL`, `SESSION_SECRET`, `FRONTEND_ORIGIN` |
+| LLM primary | `AI_PROVIDER`, the provider key and model variables |
+| LLM fallback (optional) | `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_MODEL` |
+| Safety and cost | `LLM_STARTUP_CHECK`, `LLM_MAX_CALLS_PER_DAY`, `LLM_TIMEOUT_SECONDS` |
+| Owner account | `SEED_OWNER_EMAIL`, `SEED_OWNER_PASSWORD`, `SEED_OWNER_NAME` |
+
+Replace every empty value yourself; the file lists exactly what the code reads.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `uvicorn backend.main:app --reload` | Run the API (single process; never use `--workers`) |
+| `alembic -c database/alembic.ini upgrade head` | Apply migrations |
+| `python -m backend.scripts.seed_owner` | Create the owner account |
+| `python -m backend.scripts.seed_data` | Import the catalog and policies |
+| `python -m backend.scripts.check_llm [--all]` | Validate the model (and the fallback) |
+| `python -m backend.scripts.check_data` | Read-only data quality report and gap list |
+| `python -m backend.scripts.scan_secrets` | Scan for committed secrets |
+| `pytest` | Run all tests |
+| `python -m ai.evals.run --limit 10` | Live evaluation (uses your LLM quota) |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    C[Customer<br/>website chat / WhatsApp - planned] --> B[Backend - FastAPI]
+    B --> Q[(ai_jobs queue)]
+    Q --> W[Worker]
+    W --> R[Rules: human, health,<br/>complaint, order]
+    R --> A[AI agent + tools]
+    A --> D[(SQLite catalog)]
+    A --> G[Output guard]
+    G --> W
+    W --> S[Staff dashboard - Next.js]
+```
+
+Four top-level folders, one dependency direction:
+
+| Folder | Role |
+|---|---|
+| `database/` | Models, migrations, catalog search |
+| `ai/` | Rules, tools, prompts, guard, evals (imports `database/` only) |
+| `backend/` | API, conversations, worker, importers (imports `ai/` and `database/`) |
+| `frontend/` | Dashboard, playground, widget (Next.js) |
+
+The rule is `backend → ai → database`; a test enforces it.
 
 ## Data
 
+<<<<<<< HEAD
 The repository is private, so the real catalog is a committed dataset:
 
 - `Data/source/` — the approved `Main Products` workbook and the policy/FAQ JSON the importers read. This is the only dataset the database is built from.
@@ -24,96 +114,39 @@ The repository is private, so the real catalog is a committed dataset:
 No synthetic, sample, or demo product data is ever loaded into the database; unit tests use small in-memory fixtures only. The store's real brands and product URLs are kept in the catalog (SID Open Item 6); only the app's own name, logo, and page titles avoid the store identity.
 
 Rebuild the catalog and knowledge base from source, then scan the tracked files:
+=======
+- The catalog source lives in `Data/source/`, cleaned outputs in `Data/clean/`. This repository is **private**, and these files are tracked on purpose.
+- `Data/private/`, `Data/work/`, `.env`, and the local database are ignored.
+- Customer messages are sent to your LLM provider. Free tiers may log prompts, so do not use real customer data when testing on a free tier.
+
+## Testing
+>>>>>>> 80fac12c7519d7f0d1ef75134ef97ef5e2f069a6
 
 ```bash
-python -m backend.scripts.seed_data
-python -m backend.scripts.scan_secrets
+pytest                                   # unit and integration tests (no real LLM calls)
+python -m backend.scripts.scan_secrets   # secrets scan
 ```
 
-## Setup and run
+The live evaluation calls the real model, so use `--limit` and watch the daily cap.
 
-Run all Python commands from the repository root.
+## Customization
 
-| Task | Command |
+| To change | Edit |
 |---|---|
-| Python env | `python -m venv .venv` then activate it |
-| Setup | `pip install -r requirements.txt -r requirements-dev.txt` |
-| Frontend setup | `cd frontend` then `npm install` |
-| Migrations | `alembic -c database/alembic.ini upgrade head` |
-| Seed products + knowledge | `python -m backend.scripts.seed_data` |
-| Secrets scan | `python -m backend.scripts.scan_secrets` |
-| Check the LLM model | `python -m backend.scripts.check_llm [--all]` |
-| API | `uvicorn backend.main:app --reload` |
-| Frontend | `cd frontend` then `npm run dev` |
-| Scripts | `python -m backend.scripts.<name>` |
-| Tests | `pytest` |
-| Evals (deterministic) | `python -m ai.evals.run` (or `--funnel-only` for the catalog journeys) |
-| Evals (live, needs the key) | `python -m ai.evals.run --live --limit 5` |
+| The agent's prompt | `ai/prompts.py` |
+| Hard handoff rules (health, complaint, order) | `ai/rules.yaml` |
+| Search synonyms, brand aliases, product types | `database/search/*.yaml` |
+| Catalog import mapping | `backend/ingestion/` |
 
-The API runs at `http://localhost:8000` and the dashboard at `http://localhost:3000`. Copy `.env.example` to `.env` and `frontend/.env.example` to `frontend/.env.local` and fill in the values you need; only the example files are committed.
+## Troubleshooting
 
-### AI provider
+| Problem | Fix |
+|---|---|
+| Every reply is an empty handoff | The model name is invalid or the key expired: run `python -m backend.scripts.check_llm` |
+| Provider returns 429 or 503 | Free-tier limit: configure a fallback model, or wait |
+| Empty product lists | Run migrations, then `seed_data` |
+| Startup fails with an LLM message | Fix the model, or set `LLM_STARTUP_CHECK=off` for offline work |
 
-Two providers are supported behind the same interface; choose one with `AI_PROVIDER`.
+## License
 
-**OpenRouter (default):** set `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, and `OPENROUTER_MODEL` in `.env`. The OpenRouter key used during the project audit was expired; issue your own key if you choose this provider.
-
-**Google Gemini:** set `AI_PROVIDER=gemini` and fill the Gemini block:
-
-```env
-AI_PROVIDER=gemini
-GEMINI_API_KEY=your-ai-studio-key
-GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta
-# Model availability changes; run the check command after any change.
-GEMINI_MODEL=gemini-3.5-flash-lite
-```
-
-The Gemini path uses the native `generateContent` endpoint with function calling, sends the key in the `x-goog-api-key` header (not the URL), and enforces `LLM_MAX_CALLS_PER_DAY` the same way as OpenRouter. Only the selected provider's credentials are required; the app fails loudly with the missing variable names if one is absent.
-
-Model IDs change weekly. Before relying on a model, run:
-
-```bash
-python -m backend.scripts.check_llm          # primary only
-python -m backend.scripts.check_llm --all    # primary + fallback
-```
-
-It rejects display-style names (spaces or capitals), sends a tiny prompt, forces one tool call, and prints the provider, model, latency, and the provider's error message. It never prints the key.
-
-**Fallback model (optional):** set both variables to enable one fallback attempt per LLM call:
-
-```env
-LLM_FALLBACK_PROVIDER=gemini
-LLM_FALLBACK_MODEL=gemini-3.5-flash-lite
-```
-
-The fallback uses its own provider's key (`GEMINI_API_KEY` or `OPENROUTER_API_KEY`). If either variable is empty the chain is off. A 429, 5xx, timeout, network error, 404/retired model, empty reply, or a tool call that is still malformed after one retry switches to the fallback; a 400 caused by our own request does not. Both models share `LLM_MAX_CALLS_PER_DAY`, so every provider call is counted. If both fail, the turn still ends in the existing system-error handoff. The model that actually answered is stored in `ai_runs.model`, and the fallback flag is kept in the run's `tool_calls` metadata.
-
-**Startup check:** when `APP_ENV` is not `test`, the API probes the primary model once at startup. A healthy primary continues; a failed primary with a working fallback logs a warning and continues; otherwise startup fails with the provider's message. Set `LLM_STARTUP_CHECK=off` for offline development.
-
-The worker starts with the API only when all Phase 2 and Phase 3 variables are set; otherwise the API logs one warning naming the missing variables and keeps serving without a worker.
-
-Free models have low request and daily limits, and their providers **may log prompts**. Keep real customer data out of tests, evals, and the playground.
-
-### Catalog funnel
-
-Ordinary catalog browsing is answered by code, not by the model: `category → brand → product → variant → details`, with one budget question and paged lists. Those replies are rendered from the database, so a price or size cannot be invented, and they cost no tokens. The model is still used for policies, availability, comparisons, discounts/samples, complaints, order requests, and anything else the funnel cannot resolve; the output guard runs on every reply either way. `ai_runs.stage` and `ai_runs.llm_called` record which path answered.
-
-### Live evaluation
-
-`python -m ai.evals.run --live --limit N` runs a small batch, caches each case's result under `ai/evals/results/` (gitignored) so a later run resumes, backs off on 429, and stops before `LLM_MAX_CALLS_PER_DAY`. Use `--refresh` to ignore the cache.
-
-### Development playground (remove before deployment)
-
-With `APP_ENV=development` the API mounts `POST /api/dev/reply` and the frontend serves `http://localhost:3000/playground`. The page is an Arabic RTL chat box that shows the action, handoff or blocked reason, funnel stage, whether the LLM was called, tool calls and sources, latency, tokens, and model, plus a raw-JSON toggle and a reset for the funnel state. It persists nothing, has no auth, and never executes a handoff.
-
-**This is a development tool only.** It must be removed or disabled (`APP_ENV` left at `production`) before any deployment.
-
-## Layout
-
-- `ai/` — AI service and stable `generate_reply()` interface (imports `database/` only)
-- `backend/` — FastAPI app (imports `ai/` and `database/`)
-- `database/` — SQLAlchemy models, Alembic migrations, search helpers (imports neither)
-- `Data/` — private dataset and gitignored working folders (see above)
-- `frontend/` — Next.js dashboard
-
-The Inbox screen uses the conversation API. The other dashboard screens (products, analytics, demo store, widget) currently run on clearly labelled demo data; the development playground uses `POST /api/dev/reply`.
+Private project. All rights reserved.
