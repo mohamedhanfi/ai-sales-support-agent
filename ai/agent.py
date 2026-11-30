@@ -220,8 +220,8 @@ def _log_tool_call(result: ToolResult, duration_ms: int) -> None:
     logger.info(
         "tool_call name=%s arguments=%s source=%s duration_ms=%d",
         result.name,
-        json.dumps(result.arguments, ensure_ascii=False)[:500],
-        json.dumps(result.source, ensure_ascii=False)[:300],
+        json.dumps(_json_safe(result.arguments), ensure_ascii=False)[:500],
+        json.dumps(_json_safe(result.source), ensure_ascii=False)[:300],
         duration_ms,
     )
 

@@ -12,10 +12,12 @@ from ai.agent import (
     DailyCallLimiter,
     DailyCapReached,
     OpenRouterRunner,
+    _log_tool_call,
     build_runner,
     default_limiter,
 )
 from ai.config import AISettings
+from ai.tools import ToolResult
 from database.models import Product, ProductVariant
 from database.search.normalize import normalize
 
@@ -319,6 +321,27 @@ def test_runner_logs_every_tool_call(
     assert "name=find_products" in message
     assert "source=" in message
     assert "duration_ms=" in message
+
+
+def test_tool_call_logging_handles_decimal_arguments(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Regression: a validated max_price is a Decimal, and json.dumps used to
+    # raise TypeError, turning the whole reply into a 500.
+    result = ToolResult(
+        name="find_products",
+        arguments={"max_price": Decimal("2000")},
+        source={"table": "products", "id": [1], "updated_at": None},
+        data={},
+    )
+
+    with caplog.at_level(logging.INFO, logger="ai.agent"):
+        _log_tool_call(result, 3)
+
+    message = caplog.records[-1].getMessage()
+    assert "name=find_products" in message
+    assert "max_price" in message
+    assert "2000" in message
 
 
 def test_runner_daily_cap_blocks_second_call(session: Session) -> None:
