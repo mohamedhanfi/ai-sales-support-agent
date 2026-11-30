@@ -10,11 +10,11 @@ frontend/.env.local
 # Data layout (SID 12.1)
 # Real store data, identifiers and importer output live only under Data/private/
 # (untracked). Data/source/ and Data/clean/ are legacy paths and stay ignored.
-Data/private/
-Data/work/
-Data/source/
-Data/clean/
-Data/archive/
+#Data/private/
+#Data/work/
+#Data/source/
+#Data/clean/
+#Data/archive/
 
 # Local databases and backups
 database/storage/*
