@@ -312,7 +312,7 @@ def test_execute_tool_rejects_unknown_name(session: Session) -> None:
         execute_tool(session, "delete_everything", {})
 
 
-def test_tool_schemas_cover_the_seven_tools() -> None:
+def test_tool_schemas_cover_the_eight_tools() -> None:
     names = [schema["function"]["name"] for schema in TOOL_SCHEMAS]
     assert names == [
         "find_products",
@@ -321,6 +321,7 @@ def test_tool_schemas_cover_the_seven_tools() -> None:
         "get_variants",
         "get_details",
         "compare_variants",
+        "get_store_info",
         "request_human_handoff",
     ]
 

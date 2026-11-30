@@ -38,6 +38,7 @@ from ai.contract import (
     SenderType,
     ToolCall,
 )
+from ai.composer import compose_reply
 from ai.funnel import resolve
 from ai.language import detect_language
 from ai.output_guard import PriceValue, check_reply, required_facts
@@ -168,7 +169,7 @@ def generate_reply(
 
     state = request.funnel_state or FunnelState()
 
-    # 1. Deterministic pre-router.
+    # 1. Deterministic pre-router (runs first in BOTH modes).
     decision = route(latest.text, message_type=latest.message_type)
     if decision.action == "handoff":
         return _result_for_handoff(
@@ -178,8 +179,27 @@ def generate_reply(
             state=state,
         )
 
-    # 2. Deterministic funnel. It supplies the catalog facts; the agent writes
-    #    every customer-visible reply (SID 5.2).
+    active = settings or ai_settings
+    limit = history_limit if history_limit is not None else active.history_message_limit
+    if limit is None or limit <= 0:
+        raise AIConfigurationError(
+            "HISTORY_MESSAGE_LIMIT is required and must be positive"
+        )
+
+    # 2. Agent-led mode: the model decides what to do; code writes every fact.
+    if active.agent_mode == "agent_led":
+        return _run_agent_led(
+            session=session,
+            request=request,
+            state=state,
+            decision=decision,
+            settings=active,
+            history_limit=limit,
+            runner=runner,
+            knowledge_max_chars=knowledge_max_chars,
+        )
+
+    # 3. Gate mode (default): deterministic funnel first, then agent fallback.
     language = _reply_language(request, decision.language)
     turn = resolve(session, latest.text, state, language) if session else None
     facts = ""
@@ -193,17 +213,10 @@ def generate_reply(
         next_state = turn.state
         language = turn.language
 
-    # 3. Agent.
+    # 4. Agent fallback (gate mode only).
     if session is None:
         raise AIConfigurationError(
             "a database session is required when the request reaches the agent"
-        )
-
-    active = settings or ai_settings
-    limit = history_limit if history_limit is not None else active.history_message_limit
-    if limit is None or limit <= 0:
-        raise AIConfigurationError(
-            "HISTORY_MESSAGE_LIMIT is required and must be positive"
         )
 
     active_runner = runner or build_runner(active, limiter=limiter)
@@ -251,7 +264,17 @@ def generate_reply(
     if run is None:
         raise last_error or AgentError("error", "agent produced no result")
 
-    text = sanitize_markdown(run.text)
+    # Compose the reply: replace [[block:<id>]] markers with block text and
+    # auto-append unreferenced display-tool blocks (agent_led mode).
+    tool_result_dicts = [
+        {
+            "name": result.name,
+            "block": result.block,
+        }
+        for result in run.tool_results
+    ]
+    composed = compose_reply(run.text, tool_result_dicts)
+    text = sanitize_markdown(composed.text)
 
     if run.handoff_reason:
         if turn is None:
@@ -271,14 +294,38 @@ def generate_reply(
             fallback_used=run.fallback_used,
             primary_error=run.primary_error,
             funnel_state=next_state,
+            blocks_used=composed.blocks_used,
+            auto_appended_blocks=composed.auto_appended,
+            unknown_markers=composed.unknown_markers,
         )
 
-    # 4. Output guard: the funnel facts must survive and prices must be
-    #    grounded. Conversational facts (a budget question) may be rephrased.
+    # Output guard: the funnel facts must survive and prices must be
+    # grounded. Model's-own-words checks (Part 6): no URLs, prices,
+    # Markdown, availability claims, handoff claims without tool, or
+    # product/brand names not in tool results.
+    tool_product_names = tuple(
+        {
+            str(call.source.get("id", ""))
+            for call in run.tool_results
+            if call.source.get("table") == "products"
+        }
+        | {
+            price.product_name
+            for price in run.prices
+            if price.product_name
+        }
+    )
     guard = check_reply(
         text,
         [*funnel_prices, *run.prices],
         required_facts=required_facts(facts),
+        blocks=[
+            result.block
+            for result in run.tool_results
+            if result.block
+        ],
+        tool_product_names=tool_product_names,
+        handoff_called=run.handoff_reason is not None,
     )
     if turn is None:
         language = detect_language(text) if text else language
@@ -311,6 +358,200 @@ def generate_reply(
         fallback_used=run.fallback_used,
         primary_error=run.primary_error,
         funnel_state=next_state,
+        blocks_used=composed.blocks_used,
+        auto_appended_blocks=composed.auto_appended,
+        unknown_markers=composed.unknown_markers,
+    )
+
+
+def _run_agent_led(
+    *,
+    session: Session,
+    request: GenerateReplyRequest,
+    state: FunnelState,
+    decision,
+    settings: AISettings,
+    history_limit: int,
+    runner: AgentRunner | None = None,
+    knowledge_max_chars: int | None = None,
+) -> GenerateReplyResult:
+    """Agent-led mode: the model decides whether to chat, ask, teach, or show
+    products; code writes every fact (names, prices, sizes, URLs).
+
+    Fallback (SID 5.2 / Part 6 Section 6):
+    * Browse request → deterministic funnel (templates).
+    * Anything else → safe handoff with reason ``system_error``.
+    """
+
+    from ai.funnel import resolve
+
+    language = _reply_language(request, decision.language)
+
+    # Try the deterministic funnel first for browse requests.
+    turn = resolve(session, request.messages[-1].text, state, language) if session else None
+    if turn is not None:
+        facts = sanitize_markdown(turn.reply)
+        funnel_prices = list(turn.prices)
+        stage = turn.stage
+        next_state = turn.state
+        language = turn.language
+        return GenerateReplyResult(
+            action="reply",
+            text=facts,
+            language=language,
+            tool_calls=[],
+            model=None,
+            latency_ms=None,
+            prompt_tokens=None,
+            completion_tokens=None,
+            stage=stage,
+            llm_called=False,
+            fallback_used=False,
+            primary_error=None,
+            funnel_state=next_state,
+            blocks_used=[],
+            auto_appended_blocks=[],
+        )
+
+    # Not a browse request: run the agent with tools.
+    if session is None:
+        raise AIConfigurationError(
+            "a database session is required when the request reaches the agent"
+        )
+
+    active_runner = runner or build_runner(settings, limiter=None)
+    knowledge = build_knowledge_context(
+        request.policies,
+        request.faqs,
+        max_chars=knowledge_max_chars,
+    )
+    messages = build_messages(
+        request,
+        history_limit=history_limit,
+        knowledge_context=knowledge,
+        funnel_summary=build_funnel_summary(state),
+        funnel_facts="",
+    )
+
+    last_error: AgentError | None = None
+    run = None
+    for attempt in range(RETRY_ATTEMPTS):
+        try:
+            run = active_runner.run(messages, session)
+            if not run.text.strip() and not run.handoff_reason:
+                raise AgentError("empty_reply", "empty reply")
+            break
+        except DailyCapReached as error:
+            return _result_for_failure(
+                language,
+                state,
+                stage=state.stage,
+                error_kind=error.kind,
+                llm_called=False,
+            )
+        except AgentError as error:
+            last_error = error
+            if not error.retryable or attempt + 1 >= RETRY_ATTEMPTS:
+                return _result_for_failure(
+                    language,
+                    state,
+                    stage=state.stage,
+                    error_kind=error.kind,
+                )
+            if error.retry_after:
+                time.sleep(min(error.retry_after, MAX_RETRY_WAIT_SECONDS))
+
+    if run is None:
+        raise last_error or AgentError("error", "agent produced no result")
+
+    # Compose the reply.
+    tool_result_dicts = [
+        {
+            "name": result.name,
+            "block": result.block,
+        }
+        for result in run.tool_results
+    ]
+    composed = compose_reply(run.text, tool_result_dicts)
+    text = sanitize_markdown(composed.text)
+
+    if run.handoff_reason:
+        return GenerateReplyResult(
+            action="handoff",
+            text=text,
+            language=language,
+            handoff_reason=run.handoff_reason,
+            tool_calls=run.tool_calls,
+            model=run.model,
+            latency_ms=run.latency_ms,
+            prompt_tokens=run.prompt_tokens,
+            completion_tokens=run.completion_tokens,
+            stage=state.stage,
+            llm_called=True,
+            fallback_used=run.fallback_used,
+            primary_error=run.primary_error,
+            funnel_state=state,
+            blocks_used=composed.blocks_used,
+            auto_appended_blocks=composed.auto_appended,
+            unknown_markers=composed.unknown_markers,
+        )
+
+    # Output guard.
+    tool_product_names = tuple(
+        {
+            str(call.source.get("id", ""))
+            for call in run.tool_results
+            if call.source.get("table") == "products"
+        }
+        | {
+            price.product_name
+            for price in run.prices
+            if price.product_name
+        }
+    )
+    guard = check_reply(
+        text,
+        run.prices,
+        required_facts=(),
+        blocks=[
+            result.block
+            for result in run.tool_results
+            if result.block
+        ],
+        tool_product_names=tool_product_names,
+        handoff_called=run.handoff_reason is not None,
+    )
+    if not guard.ok:
+        return _result_for_failure(
+            language,
+            state,
+            stage=state.stage,
+            blocked_reason=guard.blocked_reason,
+            model=run.model,
+            tool_calls=run.tool_calls,
+            latency_ms=run.latency_ms,
+            prompt_tokens=run.prompt_tokens,
+            completion_tokens=run.completion_tokens,
+            fallback_used=run.fallback_used,
+            primary_error=run.primary_error,
+        )
+
+    return GenerateReplyResult(
+        action="reply",
+        text=text,
+        language=language,
+        tool_calls=run.tool_calls,
+        model=run.model,
+        latency_ms=run.latency_ms,
+        prompt_tokens=run.prompt_tokens,
+        completion_tokens=run.completion_tokens,
+        stage=state.stage,
+        llm_called=True,
+        fallback_used=run.fallback_used,
+        primary_error=run.primary_error,
+        funnel_state=state,
+        blocks_used=composed.blocks_used,
+        auto_appended_blocks=composed.auto_appended,
     )
 
 

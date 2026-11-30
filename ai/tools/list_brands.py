@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from ai.tools.base import BRAND_HARD_LIMIT, DEFAULT_LIMIT, ToolResult
-from ai.tools.payloads import page_payload, source
+from ai.tools.payloads import brand_block, page_payload, source
 from ai.tools.validation import optional_int, optional_text
 from database.search.products import list_brands_page as query_brands_page
 
@@ -84,6 +84,12 @@ def list_brands(
         },
         source=source("products", [], total=page.total),
         data=payload,
+        block=brand_block(
+            block_id="list_brands",
+            brands=items,
+            offset=page_offset,
+            total=page.total,
+        ),
     )
 
 

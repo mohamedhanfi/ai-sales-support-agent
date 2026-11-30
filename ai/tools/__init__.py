@@ -36,6 +36,7 @@ from ai.tools.human_handoff import request_human_handoff
 from ai.tools.list_brands import list_brands
 from ai.tools.list_products import list_products
 from ai.tools.registry import TOOL_SCHEMAS, execute_tool
+from ai.tools.store_info import get_store_info
 from ai.tools.validation import ToolArgumentError
 
 __all__ = [
@@ -52,6 +53,7 @@ __all__ = [
     "execute_tool",
     "find_products",
     "get_details",
+    "get_store_info",
     "get_variants",
     "list_brands",
     "list_products",

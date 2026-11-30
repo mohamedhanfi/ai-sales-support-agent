@@ -35,6 +35,9 @@ class AISettings(BaseSettings):
     # --- Provider selection ---
     ai_provider: str = "openrouter"
 
+    # --- Conversation mode ---
+    agent_mode: str = "gate"
+
     # --- OpenRouter ---
     openrouter_api_key: str | None = None
     openrouter_base_url: str | None = None

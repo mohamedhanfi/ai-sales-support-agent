@@ -1,0 +1,654 @@
+{
+  "products": {
+    "source": "Data\\source\\main_products.xlsx",
+    "dry_run": false,
+    "totals": {
+      "rows": 229,
+      "imported": 197,
+      "updated": 0,
+      "skipped": 0,
+      "errors": 0,
+      "warnings": 1
+    },
+    "source_metadata": {
+      "source": "Data/source/main_products.xlsx",
+      "sheet": "Main Products",
+      "source_rows": 229,
+      "products": 197,
+      "variants": 229,
+      "categories": {
+        "amino_acids": 8,
+        "carbohydrates": 10,
+        "creatine": 40,
+        "fat_burners": 7,
+        "mass_gainer": 11,
+        "pre_workout_energy": 25,
+        "snacks": 28,
+        "sports_accessories": 39,
+        "vitamins_minerals": 24,
+        "whey_protein": 37
+      },
+      "product_categories": {
+        "amino_acids": 8,
+        "carbohydrates": 9,
+        "creatine": 30,
+        "fat_burners": 7,
+        "mass_gainer": 9,
+        "pre_workout_energy": 24,
+        "snacks": 26,
+        "sports_accessories": 32,
+        "vitamins_minerals": 24,
+        "whey_protein": 28
+      },
+      "brands": {
+        "أبو عوف": 1,
+        "أزجارد": 6,
+        "إيه إس إن": 2,
+        "إيه بي إي": 1,
+        "انترا برو": 2,
+        "اوبتيموم نيوترشن": 4,
+        "اورجانيك نيشن": 37,
+        "بلاتنيوم": 1,
+        "بوبس بيك": 1,
+        "تراكتور": 10,
+        "تشالنجر نيوترشن": 2,
+        "دايماتيز": 2,
+        "دوريان": 3,
+        "دوزوفا": 1,
+        "رول وان": 1,
+        "ريد ريكس": 17,
+        "زيرو فات": 22,
+        "زيرو فات سبليمتس": 31,
+        "سترونج ماسل": 5,
+        "سكيلتون نيوتريشن": 4,
+        "فرتكس": 3,
+        "كريا إكس": 4,
+        "كريا باور": 3,
+        "كيب جوينج": 1,
+        "مارفيلوس نيوتريشن": 4,
+        "ماس ميكر": 1,
+        "ماسل ادد": 16,
+        "ماسل تك": 2,
+        "ماسل سيد": 20,
+        "نوفوجين": 8,
+        "نيتشرستا": 2,
+        "نيكسس": 2,
+        "نيوتركس": 3,
+        "هيدروكس كات": 1,
+        "وان رو": 1,
+        "ويلنس": 2,
+        "يافا لابس": 3
+      },
+      "product_brands": {
+        "أبو عوف": 1,
+        "أزجارد": 5,
+        "إيه إس إن": 2,
+        "إيه بي إي": 1,
+        "انترا برو": 1,
+        "اوبتيموم نيوترشن": 2,
+        "اورجانيك نيشن": 35,
+        "بلاتنيوم": 1,
+        "بوبس بيك": 1,
+        "تراكتور": 7,
+        "تشالنجر نيوترشن": 2,
+        "دايماتيز": 1,
+        "دوريان": 3,
+        "دوزوفا": 1,
+        "رول وان": 1,
+        "ريد ريكس": 17,
+        "زيرو فات": 21,
+        "زيرو فات سبليمتس": 25,
+        "سترونج ماسل": 5,
+        "سكيلتون نيوتريشن": 3,
+        "فرتكس": 3,
+        "كريا إكس": 3,
+        "كريا باور": 2,
+        "كيب جوينج": 1,
+        "مارفيلوس نيوتريشن": 4,
+        "ماس ميكر": 1,
+        "ماسل ادد": 11,
+        "ماسل تك": 2,
+        "ماسل سيد": 18,
+        "نوفوجين": 5,
+        "نيتشرستا": 2,
+        "نيكسس": 1,
+        "نيوتركس": 3,
+        "هيدروكس كات": 1,
+        "وان رو": 1,
+        "ويلنس": 1,
+        "يافا لابس": 3
+      },
+      "placeholder_counts": {
+        "Available Sizes": 58,
+        "Flavor": 136,
+        "Ingredients": 229,
+        "Specifications": 68,
+        "Suitable For": 37,
+        "Warnings": 38
+      },
+      "brand_merges": [
+        {
+          "brand_key": "dy_nutrition",
+          "canonical": "دوريان",
+          "canonical_en": "DY Nutrition",
+          "source_labels": [
+            "دوريان (DY Nutrition)",
+            "دي واي (DY Nutrition)"
+          ]
+        }
+      ],
+      "price_warnings": [
+        "row 119: price '125 - 140' stored as NULL (ambiguous price range)"
+      ],
+      "subtype_counts": {
+        "beef": 2,
+        "casein": 2,
+        "hcl": 3,
+        "hydrolyzed": 1,
+        "isolate": 9,
+        "monohydrate": 18,
+        "whey": 25
+      },
+      "subtype_assignments": {
+        "Big Mass": [],
+        "CLA + CARNITINE": [],
+        "EAA": [],
+        "X-Triple كرياتين + تورين + أملاح معدنية": [],
+        "إل-كارنيتين سائل": [],
+        "اسكلتون EAA": [],
+        "اشواجاندا": [],
+        "اشواجاندا KSM 66": [],
+        "الاحماض الأمينيه والفيتامينات": [],
+        "الصمغ العربي": [],
+        "امينو حبوب بيف ريدريكس": [],
+        "امينو سيد": [],
+        "امينو كرنافور مستخلص من اللحوم الحمراء": [],
+        "باربيكيو": [],
+        "بروتين ايزوليت AZGARD": [
+          "isolate",
+          "whey"
+        ],
+        "بروتين ايزوليت ISO 100": [
+          "isolate",
+          "whey"
+        ],
+        "بروتين ايزوليت بيف ريدريكس": [
+          "beef",
+          "isolate"
+        ],
+        "بروتين ايزوليت ماصل ادد": [
+          "isolate",
+          "whey"
+        ],
+        "بروتين ايزوليت ماصل سيد": [
+          "isolate",
+          "whey"
+        ],
+        "بروتين بار ASN": [],
+        "بروتين بار ابو عوف": [],
+        "بروتين بار اورجانيك نيشين": [],
+        "بروتين بيف": [
+          "beef"
+        ],
+        "بروتين ريد ريكس أول إن": [
+          "whey"
+        ],
+        "بروتين كازين ماصل سيد": [
+          "casein"
+        ],
+        "بروتين هيدرو ادد": [
+          "hydrolyzed",
+          "whey"
+        ],
+        "بوتل": [],
+        "بوتل ماء": [],
+        "بيتا ألانين تراكتور": [],
+        "بيتا ألانين ماصل ادد": [],
+        "بيتا الانين Carnosyn استرونج ماصل": [],
+        "بيج بانج بري ورك اوت": [],
+        "بيرفكت أوميجا 3 مع D3": [],
+        "بيوتين": [],
+        "تونكات": [],
+        "جلوتامين ريدريكس": [],
+        "جونتي تمرين": [],
+        "جونتي تمرين بمعصم لوك": [],
+        "جونتي فينوم": [],
+        "جيلي عالي البروتين": [],
+        "جينسينج كوري الاحمر": [],
+        "حارق دهون": [],
+        "حامل جرعة": [],
+        "حبل": [],
+        "حبل القفز": [],
+        "حبل قفز رياضي": [],
+        "حبل قفز رياضي بعداد للحركه": [],
+        "حبوب الأسبورلينا": [],
+        "حزام جلد طبيعي": [],
+        "خل التفاح الطبيعي": [],
+        "رايس كيك": [],
+        "زبدة فول سوداني": [],
+        "زنك اورجانيك نيشن": [],
+        "زنك ماصل سيد": [],
+        "زيت جوز الهند": [],
+        "زيت زيتون": [],
+        "سائل الكارنتين ريدريكس": [],
+        "ستومب محفز طاقة ريدريكس": [],
+        "سكر دايت": [],
+        "سو بلس أملاح معدنية يضاف للماء": [],
+        "سيترولين": [],
+        "سيترولين مالات": [],
+        "سيترولين مالات ماصل سيد": [],
+        "سيرياس ماس": [],
+        "شداد انفنتي": [],
+        "شداد انفنتي أحمر": [],
+        "شداد انفنتي أسود": [],
+        "شداد انفنتي زيتي": [],
+        "شداد انفنتي قطن": [],
+        "شداد اوزان زيرو فات": [],
+        "شداد بأسمك": [],
+        "شداد قدم": [],
+        "شنطة تدريب للجيم": [],
+        "شوفان عالي البروتين": [],
+        "شوكولاته سبريد": [],
+        "شيكر اسمارت": [],
+        "شيكر بأسمك": [],
+        "شيكر زيرو فات": [],
+        "شيكر علم فلسطين": [],
+        "شيكر مستورد": [],
+        "شيكر نوفوجين": [],
+        "صوص": [],
+        "صوص Mustard": [],
+        "صوص اورجانيك نيشن": [],
+        "صوص دايت": [],
+        "عسل نحل طبيعي 100% زهرة البرسيم": [],
+        "عسل نحل طبيعي 100% عسل موالح": [],
+        "فيتامين C": [],
+        "فيتامين D3 + K2": [],
+        "فيتامين ب كومبلكس": [],
+        "قارورة ماء": [],
+        "قفاز رياضي لحمل الأوزان": [],
+        "كاتشب": [],
+        "كاتشب حار": [],
+        "كارب ASN": [],
+        "كارب LYTE SPEED": [],
+        "كارب تراكتور": [],
+        "كارب سيد": [],
+        "كارب ماصل سيد": [],
+        "كارب نوفوجين": [],
+        "كافيين": [],
+        "كربوهيدرات + أملاح معدنية": [],
+        "كركمين": [],
+        "كريا ريد": [],
+        "كرياتين Crea-X": [],
+        "كرياتين Creaa-X": [],
+        "كرياتين HCL شالنجر": [
+          "hcl"
+        ],
+        "كرياتين HCL ماصل ادد": [
+          "hcl"
+        ],
+        "كرياتين MARVELOUS": [],
+        "كرياتين ازجارد مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين القرش ون رو مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين بلاتنيوم مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين تراكتور مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين دوريان مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين رول وان": [],
+        "كرياتين ريد ريكس EAA + HCL": [],
+        "كرياتين ريدريكس مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين سكيلتون مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين فرتكس": [],
+        "كرياتين كريا ادد مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين كريا باور": [],
+        "كرياتين ماصل سيد مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين ماصل سيد مونوهيدرات شكل قديم": [
+          "monohydrate"
+        ],
+        "كرياتين مسحوق HCL ريدريكس": [
+          "hcl"
+        ],
+        "كرياتين مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين مونوهيدرات تراكتور": [
+          "monohydrate"
+        ],
+        "كرياتين مونوهيدرات ريدريكس": [
+          "monohydrate"
+        ],
+        "كرياتين مونوهيدرات فرتكس": [
+          "monohydrate"
+        ],
+        "كرياتين مونوهيدرات مسحوق": [
+          "monohydrate"
+        ],
+        "كرياتين نيكسس مونوهيدرات": [
+          "monohydrate"
+        ],
+        "كرياتين يافا لابس": [],
+        "كريمة الرز": [],
+        "كولاجين أورجانيك نيشن": [],
+        "لايت سبيد محفز طاقة": [],
+        "ليبو 6": [],
+        "ماس جينر AZGARD": [],
+        "ماس جينر بيف بلاس ريدريكس": [],
+        "ماس جينر بيف ريدريكس": [],
+        "ماس جينر ماصل سيد": [],
+        "ماس جينر نوفوجين": [],
+        "ماس ميكر ادفانسيد": [],
+        "ماغنسيوم جلايسينيت": [],
+        "ماغنسيوم مالات": [],
+        "ماكا": [],
+        "مالتي فيتامين": [],
+        "مالتي فيتامين الفا مان + محفز تستوستيرون": [],
+        "مالتي فيتامين اورجانيك نيشن": [],
+        "مالتي فيتامين بلاتينيوم": [],
+        "محفز طاقة": [],
+        "محفز طاقة ABE Applied": [],
+        "محفز طاقة Animal Pump": [],
+        "محفز طاقة Black Mirror": [],
+        "محفز طاقة Black Mirror سائل": [],
+        "محفز طاقة DY": [],
+        "محفز طاقة TOTAL WAR": [],
+        "محفز طاقة Triple Power": [],
+        "محفز طاقة توين تربو تراكتور": [],
+        "محفز طاقة سائل": [],
+        "محفز طاقة سبوكي": [],
+        "مدعم رست": [],
+        "مدعم ركبه": [],
+        "مدعم كوع": [],
+        "مغنسيوم كومبليكس": [],
+        "مكرونة مكونة من دقيق الشوفان": [],
+        "ملح الهيمالايا الوردي": [],
+        "موف ماستر": [],
+        "ميجا ارجنين ماصل ادد": [],
+        "ميني رايس كيك": [],
+        "هالك ماس جينر AZGARD": [],
+        "هاند جريب": [],
+        "هيدروكس كات": [],
+        "وافل": [],
+        "واي بروتين": [
+          "whey"
+        ],
+        "واي بروتين Keep Going": [
+          "whey"
+        ],
+        "واي بروتين ألترا سيد": [
+          "whey"
+        ],
+        "واي بروتين أيزوليت ريد ريكس أول إن": [
+          "whey",
+          "isolate"
+        ],
+        "واي بروتين انترا برو 100%": [
+          "whey"
+        ],
+        "واي بروتين ايزوليت": [
+          "whey",
+          "isolate"
+        ],
+        "واي بروتين ايزوليت شالينجر": [
+          "whey",
+          "isolate"
+        ],
+        "واي بروتين ايزوليت نوفوجين": [
+          "whey",
+          "isolate"
+        ],
+        "واي بروتين بروفين واي": [
+          "whey"
+        ],
+        "واي بروتين بيج معزول من السكر ريدريكس": [
+          "whey"
+        ],
+        "واي بروتين جولد ستاندرد": [
+          "whey"
+        ],
+        "واي بروتين فرتكس": [
+          "whey"
+        ],
+        "واي بروتين كازين": [
+          "whey",
+          "casein"
+        ],
+        "واي بروتين كونسنتريت": [
+          "whey"
+        ],
+        "واي بروتين ماصل ادد": [
+          "whey"
+        ],
+        "واي بروتين ماصل سيد": [
+          "whey"
+        ],
+        "واي بروتين معزول من السكر ريدريكس": [
+          "whey"
+        ],
+        "واي بروتين نيترو تك": [
+          "whey"
+        ]
+      },
+      "ambiguous_subtypes": [
+        {
+          "name": "X-Triple كرياتين + تورين + أملاح معدنية",
+          "brand_key": "crea_x",
+          "category_key": "creatine",
+          "subtypes": "",
+          "reason": "creatine form not stated in the name"
+        },
+        {
+          "name": "كريا ريد",
+          "brand_key": "tractor",
+          "category_key": "creatine",
+          "subtypes": "",
+          "reason": "creatine form not stated in the name"
+        },
+        {
+          "name": "كرياتين Crea-X",
+          "brand_key": "crea_x",
+          "category_key": "creatine",
+          "subtypes": "",
+          "reason": "creatine form not stated in the name"
+        },
+        {
+          "name": "كرياتين Creaa-X",
+          "brand_key": "crea_x",
+          "category_key": "creatine",
+          "subtypes": "",
+          "reason": "creatine form not stated in the name"
+        },
+        {
+          "name": "كرياتين MARVELOUS",
+          "brand_key": "marvelous_nutrition",
+          "category_key": "creatine",
+          "subtypes": "",
+          "reason": "creatine form not stated in the name"
+        },
+        {
+          "name": "كرياتين رول وان",
+          "brand_key": "rule_one",
+          "category_key": "creatine",
+          "subtypes": "",
+          "reason": "creatine form not stated in the name"
+        },
+        {
+          "name": "كرياتين فرتكس",
+          "brand_key": "vertex",
+          "category_key": "creatine",
+          "subtypes": "",
+          "reason": "creatine form not stated in the name"
+        },
+        {
+          "name": "كرياتين كريا باور",
+          "brand_key": "crea_power",
+          "category_key": "creatine",
+          "subtypes": "",
+          "reason": "creatine form not stated in the name"
+        },
+        {
+          "name": "كرياتين يافا لابس",
+          "brand_key": "yava_labs",
+          "category_key": "creatine",
+          "subtypes": "",
+          "reason": "creatine form not stated in the name"
+        },
+        {
+          "name": "بروتين ريد ريكس أول إن",
+          "brand_key": "red_rex",
+          "category_key": "whey_protein",
+          "subtypes": "whey",
+          "reason": "no explicit protein keyword; whey inferred from category"
+        }
+      ],
+      "reconciliation": {
+        "summary_total_store": 372,
+        "summary_file_rows": 229,
+        "summary_excluded": 143,
+        "source_rows": 229,
+        "category_expected": {
+          "Creatine": 40,
+          "Sports Accessories": 39,
+          "Whey Protein": 37,
+          "Snacks": 28,
+          "Pre-Workout & Energy": 25,
+          "Vitamins & Minerals": 24,
+          "Mass Gainer": 11,
+          "Carbohydrates": 10,
+          "Amino Acids": 8,
+          "Fat Burners": 7
+        },
+        "category_actual": {
+          "Amino Acids": 8,
+          "Carbohydrates": 10,
+          "Creatine": 40,
+          "Fat Burners": 7,
+          "Mass Gainer": 11,
+          "Pre-Workout & Energy": 25,
+          "Snacks": 28,
+          "Sports Accessories": 39,
+          "Vitamins & Minerals": 24,
+          "Whey Protein": 37
+        },
+        "brand_expected": {
+          "اورجانيك نيشن (Organic Nation)": 37,
+          "زيرو فات سبليمتس (Zero Fat Supplements)": 31,
+          "زيرو فات (Zero Fat)": 22,
+          "ماسل سيد (Muscle Seed)": 20,
+          "ريد ريكس (Red Rex)": 17,
+          "ماسل ادد (Muscle Add)": 16,
+          "تراكتور (Tractor)": 10,
+          "نوفوجين (Novogen)": 8,
+          "أزجارد (Azgard)": 6,
+          "سترونج ماسل (Strong Muscle)": 5,
+          "سكيلتون نيوتريشن (Skeleton Nutrition)": 4,
+          "مارفيلوس نيوتريشن (Marvelous Nutrition)": 4,
+          "كريا إكس (Crea-X)": 4,
+          "اوبتيموم نيوترشن (Optimum Nutrition)": 4,
+          "نيوتركس (Nutrex)": 3,
+          "فرتكس (Vertex)": 3,
+          "كريا باور (Crea Power)": 3,
+          "يافا لابس (Yava Labs)": 3,
+          "إيه إس إن (ASN)": 2,
+          "تشالنجر نيوترشن (Challenger Nutrition)": 2,
+          "دوريان (DY Nutrition)": 2,
+          "ويلنس (Wellness)": 2,
+          "نيكسس (Nexus)": 2,
+          "نيتشرستا (Naturesta)": 2,
+          "ماسل تك (MuscleTech)": 2,
+          "دايماتيز (Dymatize)": 2,
+          "انترا برو (Intra Pro)": 2,
+          "وان رو (One Row)": 1,
+          "بلاتنيوم (Platinum)": 1,
+          "رول وان (Rule One)": 1,
+          "هيدروكس كات (Hydroxycut)": 1,
+          "ماس ميكر (Mass Maker)": 1,
+          "إيه بي إي (Applied Nutrition)": 1,
+          "دي واي (DY Nutrition)": 1,
+          "أبو عوف (Abu Auf)": 1,
+          "بوبس بيك (Bob's Bake)": 1,
+          "دوزوفا (Dozova)": 1,
+          "كيب جوينج (Keep Going)": 1
+        },
+        "brand_actual": {
+          "نيوتركس (Nutrex)": 3,
+          "سكيلتون نيوتريشن (Skeleton Nutrition)": 4,
+          "مارفيلوس نيوتريشن (Marvelous Nutrition)": 4,
+          "ريد ريكس (Red Rex)": 17,
+          "ماسل سيد (Muscle Seed)": 20,
+          "زيرو فات (Zero Fat)": 22,
+          "إيه إس إن (ASN)": 2,
+          "تراكتور (Tractor)": 10,
+          "نوفوجين (Novogen)": 8,
+          "سترونج ماسل (Strong Muscle)": 5,
+          "ماسل ادد (Muscle Add)": 16,
+          "كريا إكس (Crea-X)": 4,
+          "تشالنجر نيوترشن (Challenger Nutrition)": 2,
+          "أزجارد (Azgard)": 6,
+          "وان رو (One Row)": 1,
+          "بلاتنيوم (Platinum)": 1,
+          "دوريان (DY Nutrition)": 2,
+          "رول وان (Rule One)": 1,
+          "فرتكس (Vertex)": 3,
+          "كريا باور (Crea Power)": 3,
+          "ويلنس (Wellness)": 2,
+          "نيكسس (Nexus)": 2,
+          "يافا لابس (Yava Labs)": 3,
+          "هيدروكس كات (Hydroxycut)": 1,
+          "اوبتيموم نيوترشن (Optimum Nutrition)": 4,
+          "ماس ميكر (Mass Maker)": 1,
+          "اورجانيك نيشن (Organic Nation)": 37,
+          "إيه بي إي (Applied Nutrition)": 1,
+          "دي واي (DY Nutrition)": 1,
+          "أبو عوف (Abu Auf)": 1,
+          "بوبس بيك (Bob's Bake)": 1,
+          "زيرو فات سبليمتس (Zero Fat Supplements)": 31,
+          "نيتشرستا (Naturesta)": 2,
+          "دوزوفا (Dozova)": 1,
+          "ماسل تك (MuscleTech)": 2,
+          "دايماتيز (Dymatize)": 2,
+          "كيب جوينج (Keep Going)": 1,
+          "انترا برو (Intra Pro)": 2
+        },
+        "rows_match_summary": true,
+        "excluded_plus_rows_match_total": true,
+        "category_counts_match": true,
+        "brand_counts_match": true,
+        "ok": true
+      },
+      "masked": false
+    },
+    "issues": []
+  },
+  "knowledge": {
+    "policies_path": "Data\\source\\policies.json",
+    "faqs_path": "Data\\source\\faqs.json",
+    "dry_run": false,
+    "total_chars": 8303,
+    "max_chars": 10000,
+    "totals": {
+      "policies_imported": 2,
+      "policies_updated": 0,
+      "policies_unchanged": 0,
+      "faqs_imported": 14,
+      "faqs_updated": 0,
+      "faqs_unchanged": 0
+    },
+    "issues": []
+  }
+}

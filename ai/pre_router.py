@@ -38,6 +38,8 @@ class PreRouterDecision:
 @dataclass(frozen=True)
 class PreRouterRules:
     human_request: tuple[str, ...]
+    complaint: tuple[str, ...]
+    order_payment: tuple[str, ...]
     health_sensitive: tuple[str, ...]
     replies: dict[str, dict[str, str]]
 
@@ -52,6 +54,16 @@ def load_rules(path: Path | str = RULES_PATH) -> PreRouterRules:
         for item in raw.get("human_request", [])
         if (normalized := normalize(str(item)))
     )
+    complaint = tuple(
+        normalized
+        for item in raw.get("complaint", [])
+        if (normalized := normalize(str(item)))
+    )
+    order_payment = tuple(
+        normalized
+        for item in raw.get("order_payment", [])
+        if (normalized := normalize(str(item)))
+    )
     health = tuple(
         normalized
         for item in raw.get("health_sensitive", [])
@@ -60,6 +72,8 @@ def load_rules(path: Path | str = RULES_PATH) -> PreRouterRules:
     replies = raw.get("replies") or {}
     return PreRouterRules(
         human_request=human,
+        complaint=complaint,
+        order_payment=order_payment,
         health_sensitive=health,
         replies=replies,
     )
@@ -75,7 +89,12 @@ def route(
     message_type: str = "text",
     rules: PreRouterRules | None = None,
 ) -> PreRouterDecision:
-    """Return the pre-router decision for the newest customer message."""
+    """Return the pre-router decision for the newest customer message.
+
+    Precedence (SID 4.3 / Part 5): health > complaint > human_request >
+    order/payment. Policy questions are not hard-coded here and fall through
+    to the normal agent path.
+    """
 
     active = rules or load_rules()
     language = detect_language(text)
@@ -90,6 +109,24 @@ def route(
             text=reply,
         )
 
+    if _matches(normalized_text, active.health_sensitive):
+        reply = active.replies.get("health_referral", {}).get(language, "")
+        return PreRouterDecision(
+            action="handoff",
+            language=language,
+            handoff_reason="health_referral",
+            text=reply,
+        )
+
+    if _matches(normalized_text, active.complaint):
+        reply = active.replies.get("complaint", {}).get(language, "")
+        return PreRouterDecision(
+            action="handoff",
+            language=language,
+            handoff_reason="complaint",
+            text=reply,
+        )
+
     if _matches(normalized_text, active.human_request):
         return PreRouterDecision(
             action="handoff",
@@ -97,12 +134,12 @@ def route(
             handoff_reason="customer_request",
         )
 
-    if _matches(normalized_text, active.health_sensitive):
-        reply = active.replies.get("health_referral", {}).get(language, "")
+    if _matches(normalized_text, active.order_payment):
+        reply = active.replies.get("order_payment", {}).get(language, "")
         return PreRouterDecision(
             action="handoff",
             language=language,
-            handoff_reason="health_referral",
+            handoff_reason="needs_authority",
             text=reply,
         )
 

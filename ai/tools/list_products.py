@@ -16,6 +16,7 @@ from ai.tools.payloads import (
     bounded_limit,
     page_payload,
     prices_from_products,
+    product_block,
     product_payload,
     source,
 )
@@ -94,6 +95,12 @@ def list_products(
         ),
         data=payload,
         prices=prices_from_products(list(page.items)),
+        block=product_block(
+            block_id="list_products",
+            products=[product_payload(item) for item in page.items],
+            offset=page_offset,
+            total=page.total,
+        ),
     )
 
 

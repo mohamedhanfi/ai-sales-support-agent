@@ -98,6 +98,19 @@ def compare_variants(session: Session, variant_ids: list[int]) -> ToolResult:
         if len(details) >= 2
         else []
     )
+    lines = [f"مقارنة {len(details)} منتج:"]
+    for item in details:
+        vp = item.variant
+        price = vp.price
+        currency = vp.currency or ""
+        price_text = f"{price} {currency}".strip() if price is not None else "السعر غير متوفر"
+        size = vp.size_label or ""
+        flavors = "، ".join(vp.flavors) if vp.flavors else ""
+        parts = [p for p in [size, price_text, flavors] if p]
+        lines.append(f"• {item.product.name} — {' — '.join(parts)}")
+    if missing:
+        lines.append(f"لم يُوجد: {', '.join(str(m) for m in missing)}")
+    text = "\n".join(lines)
     return ToolResult(
         name="compare_variants",
         arguments={"variant_ids": variant_ids},
@@ -113,6 +126,25 @@ def compare_variants(session: Session, variant_ids: list[int]) -> ToolResult:
             "variants": payloads,
         },
         prices=prices,
+        block={
+            "block_id": "compare_variants",
+            "block_text": text,
+            "meta": {
+                "total_matches": len(details),
+                "returned": len(details),
+                "truncated": False,
+                "next_offset": None,
+                "shown_items": [
+                    {
+                        "n": index + 1,
+                        "id": item.variant.variant_id,
+                        "key": str(item.variant.variant_id),
+                        "label": item.product.name,
+                    }
+                    for index, item in enumerate(details)
+                ],
+            },
+        },
     )
 
 
