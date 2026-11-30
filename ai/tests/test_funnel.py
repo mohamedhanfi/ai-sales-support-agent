@@ -437,6 +437,31 @@ def test_parse_budget_variants() -> None:
     assert parse_budget("مش مهم") is None
 
 
+def test_parse_budget_ignores_product_sizes() -> None:
+    # Regression: "2 كجم" used to be read as a 2000 EGP budget, so the
+    # playground's own example question could not be answered.
+    assert parse_budget("2 كجم") is None
+    assert parse_budget("1 كيلو واي") is None
+    assert parse_budget("500 جم كرياتين") is None
+    assert parse_budget("30 جرعة") is None
+    assert parse_budget("2 scoops") is None
+    assert parse_budget("500 ml") is None
+    # A real budget in the same message is still found.
+    assert parse_budget("2 كجم بـ 3000 جنيه") == Decimal("3000")
+    # "2 ك" alone is still two thousand pounds.
+    assert parse_budget("2 ك") == Decimal("2000")
+
+
+def test_size_in_a_price_question_is_not_a_budget(catalog: Session) -> None:
+    # The playground's own example question. When the size became the budget,
+    # the agent was asked for a 2 kg tub under 2000 EGP and hit the tool-round
+    # limit instead of answering.
+    result = turn(catalog, "بكام واي بروتين 2 كجم؟")
+
+    assert result.state.category_key == "whey_protein"
+    assert result.state.budget_max is None
+
+
 def test_select_option_by_number_ordinal_and_label() -> None:
     options = [
         {"index": 1, "kind": "brand", "label": "Alpha", "key": "alpha"},

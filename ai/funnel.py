@@ -391,17 +391,66 @@ def _matches_phrase(normalized: str, phrases: tuple[str, ...]) -> bool:
     return False
 
 
+# A number followed by one of these is a size or a quantity, not a budget:
+# "2 كجم", "1 كيلو", "500 جم", "30 جرعة", "2 scoops", "500 ml" (SID 6.2).
+SIZE_UNITS = (
+    "كجم",
+    "كج",
+    "كيلو",
+    "كيلوجرام",
+    "جم",
+    "جرام",
+    "جرعه",
+    "جرعات",
+    "سكوب",
+    "سكوبات",
+    "مل",
+    "لتر",
+    "kg",
+    "kgs",
+    "g",
+    "gm",
+    "gram",
+    "grams",
+    "ml",
+    "l",
+    "lb",
+    "lbs",
+    "oz",
+    "serving",
+    "servings",
+    "scoop",
+    "scoops",
+)
+
+
+def _size_unit_follows(normalized: str, number_start: int) -> bool:
+    """True when the number at ``number_start`` carries a size unit."""
+
+    tail = normalized[number_start:].lstrip("0123456789.,").lstrip()
+    return any(tail.startswith(unit) for unit in SIZE_UNITS)
+
+
 def parse_budget(text: str) -> Decimal | None:
-    """Return a budget from free text, or ``None`` when there is no number."""
+    """Return a budget from free text, or ``None`` when there is no number.
+
+    A number that carries a size or quantity unit ("2 كجم", "500 جم",
+    "30 جرعة") describes the product, not the customer's budget, so it is
+    skipped and the next number in the text is considered (SID 6.2).
+    """
 
     normalized = normalize(normalize_digits(text))
-    thousands = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:k|ك|الف|ألف)", normalized)
-    if thousands:
-        value = Decimal(thousands.group(1).replace(",", "."))
-        return (value * 1000).quantize(Decimal("1"))
-    plain = re.search(r"\b(\d{3,7})(?:\.\d+)?\b", normalized)
-    if plain:
-        return Decimal(plain.group(1))
+    for match in re.finditer(r"(\d+(?:[.,]\d+)?)", normalized):
+        if _size_unit_follows(normalized, match.start(1)):
+            continue
+        digits = match.group(1)
+        tail = normalized[match.end(1) :].lstrip()
+        if tail.startswith(("k", "ك", "الف")):
+            value = Decimal(digits.replace(",", "."))
+            return (value * 1000).quantize(Decimal("1"))
+        plain = re.fullmatch(r"(\d{3,7})(?:[.,]\d+)?", digits)
+        if plain:
+            return Decimal(plain.group(1))
     return None
 
 
