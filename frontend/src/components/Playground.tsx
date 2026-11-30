@@ -262,7 +262,10 @@ export function Playground() {
 
     try {
       const reply = await devReply(
-        history.map((entry) => ({ sender: entry.sender, text: entry.text })),
+        history
+          // A handoff reply has no text; sending it would fail validation.
+          .filter((entry) => entry.text.trim().length > 0)
+          .map((entry) => ({ sender: entry.sender, text: entry.text })),
         funnelState,
       );
       setFunnelState(reply.funnel_state);
