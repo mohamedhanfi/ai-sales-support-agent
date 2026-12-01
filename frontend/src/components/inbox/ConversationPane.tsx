@@ -174,14 +174,10 @@ export function ConversationPane({
             (conversation.status === "HUMAN_HANDLING" ? (
               <button
                 type="button"
-                onClick={() => confirm("return")}
-                className={`${buttonBase} ${
-                  armed === "return"
-                    ? "bg-warn-bg text-warn ring-1 ring-warn"
-                    : "border border-line hover:bg-bg"
-                }`}
+                onClick={() => onReturnToAi(conversation.id)}
+                className={`${buttonBase} border border-line hover:bg-bg`}
               >
-                {armed === "return" ? "اضغط تاني للتأكيد" : "إرجاع للـ AI"}
+                إرجاع للـ AI
               </button>
             ) : (
               <button
