@@ -25,7 +25,7 @@ TOOL_PROMPT = "Call the ping tool with value pong."
 
 # Lowercase API ids only. Display names such as "Gemini 4 Hydrogen" are a
 # common mistake and always fail on the wire, so they are rejected here.
-_MODEL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._:/-]*$")
+_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
 
 _PING_DECLARATION: dict[str, Any] = {
     "name": "ping",
@@ -84,13 +84,11 @@ def validate_model_name(model: str) -> str | None:
     name = strip_models_prefix(model or "")
     if not name:
         return "model name is empty"
-    if any(character.isupper() for character in name) or any(
-        character.isspace() for character in name
-    ):
+    if any(character.isspace() for character in name):
         return (
-            "model name must be a provider API id (lowercase, no spaces or "
-            "capitals); use the provider's model list, e.g. "
-            "gemini-3.5-flash-lite"
+            "model name must be an API id (no spaces); use the provider's "
+            "model list, e.g. gemini-3.5-flash-lite or "
+            "SovereignEG/Qwen3.8-27B-FP8"
         )
     if not _MODEL_NAME_RE.match(name):
         return "model name contains unsupported characters"
@@ -261,7 +259,7 @@ def _text_payload(target: ProviderTarget) -> dict[str, Any]:
         "model": target.model,
         "messages": [{"role": "user", "content": TEXT_PROMPT}],
         "temperature": 0,
-        "max_tokens": 16,
+        "max_tokens": 256,
     }
 
 
@@ -281,7 +279,7 @@ def _tool_payload(target: ProviderTarget) -> dict[str, Any]:
         "tools": [{"type": "function", "function": _PING_DECLARATION}],
         "tool_choice": {"type": "function", "function": {"name": "ping"}},
         "temperature": 0,
-        "max_tokens": 64,
+        "max_tokens": 256,
     }
 
 

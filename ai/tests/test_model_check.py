@@ -106,7 +106,6 @@ def test_validate_model_name_accepts_api_ids() -> None:
     "name",
     [
         "Gemini 4 Hydrogen",
-        "Gemini-3.5-flash-lite",
         "gemini 3.5 flash lite",
         "",
         "gemini-3.5 flash",
