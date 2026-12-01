@@ -29,6 +29,7 @@ from backend.schemas.conversations import (
     ReturnToAiRequest,
 )
 from database.models import (
+    AiJob,
     Conversation,
     Customer,
     Message,
@@ -303,6 +304,28 @@ def return_to_ai(
         content="المحادثة رجعت للـ AI",
         message_status="sent",
     ))
+
+    # Re-enqueue any customer message that arrived while a human was handling
+    # the conversation, so the AI resumes instead of staying silent.
+    last_customer = session.execute(
+        select(Message)
+        .where(
+            Message.conversation_id == conversation_id,
+            Message.sender_type == "customer",
+        )
+        .order_by(Message.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if last_customer is not None:
+        existing = session.execute(
+            select(AiJob).where(AiJob.message_id == last_customer.id)
+        ).scalar_one_or_none()
+        if existing is None:
+            session.add(AiJob(
+                message_id=last_customer.id,
+                conversation_id=conversation_id,
+            ))
+
     session.commit()
 
     return {"status": "returned_to_ai"}

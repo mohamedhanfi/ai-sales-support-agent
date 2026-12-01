@@ -13,7 +13,7 @@ import {
 
 type ChatEntry = {
   id: string;
-  from: "customer" | "ai" | "system";
+  from: "customer" | "ai" | "staff" | "system";
   text: string;
 };
 
@@ -58,8 +58,10 @@ export function WidgetChat() {
                 m.sender_type === "customer"
                   ? "customer"
                   : m.sender_type === "human"
-                    ? "system"
-                    : "ai";
+                    ? "staff"
+                    : m.sender_type === "system"
+                      ? "system"
+                      : "ai";
               next.push({ id: key, from, text: m.content });
             }
             return next;
@@ -128,9 +130,14 @@ export function WidgetChat() {
                   ? "max-w-[85%] rounded-xl border border-line bg-bg px-3 py-2 text-sm"
                   : m.from === "system"
                     ? "rounded-full bg-warn-bg px-3 py-1 text-[11px] text-warn"
-                    : "max-w-[90%] rounded-xl bg-ai-bg px-3 py-2 text-sm"
+                    : m.from === "staff"
+                      ? "max-w-[90%] rounded-xl bg-accent/10 border border-accent/30 px-3 py-2 text-sm"
+                      : "max-w-[90%] rounded-xl bg-ai-bg px-3 py-2 text-sm"
               }
             >
+              {m.from === "staff" ? (
+                <p className="mb-0.5 text-[10px] font-semibold text-accent">موظف</p>
+              ) : null}
               {m.from === "ai" ? <MessageText text={m.text} /> : m.text}
             </div>
           </div>
