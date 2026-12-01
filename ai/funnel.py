@@ -890,6 +890,15 @@ def _brand_stage(
             state=state,
             stage="brand",
             language=language,
+            prices=tuple(
+                price
+                for product in page.items
+                for price in _prices_for(
+                    product.variants,
+                    product_id=product.product_id,
+                    product_name=product.name,
+                )
+            ),
         )
     return None
 

@@ -151,12 +151,30 @@ def product_list(
     offset: int,
     total: int,
 ) -> str:
+    def _price_range(product: ProductResult) -> str:
+        prices = [v.price for v in product.variants if v.price is not None]
+        if not prices:
+            return ""
+        currency = (product.variants[0].currency if product.variants else "EGP")
+        lo, hi = min(prices), max(prices)
+        if lo == hi:
+            return f" — {lo} {currency}"
+        return f" — {lo}-{hi} {currency}"
+
+    def _url(product: ProductResult) -> str | None:
+        priced = [v for v in product.variants if v.price is not None]
+        rep = min(priced, key=lambda v: v.price) if priced else (
+            product.variants[0] if product.variants else None
+        )
+        return rep.product_url if rep is not None else None
+
     if language == "en":
         lines = [f"Products from {brand_name}:"]
-        lines.extend(
-            f"• {index}. {product.name}"
-            for index, product in enumerate(products, start=1)
-        )
+        for index, product in enumerate(products, start=1):
+            lines.append(f"• {index}. {product.name}{_price_range(product)}")
+            url = _url(product)
+            if url:
+                lines.append(f"  {url}")
         lines.append(
             f"Showing {offset + 1}-{offset + len(products)} of {total} products."
         )
@@ -167,10 +185,11 @@ def product_list(
         return "\n".join(lines)
 
     lines = [f"منتجات {brand_name}:"]
-    lines.extend(
-        f"• {index}. {product.name}"
-        for index, product in enumerate(products, start=1)
-    )
+    for index, product in enumerate(products, start=1):
+        lines.append(f"• {index}. {product.name}{_price_range(product)}")
+        url = _url(product)
+        if url:
+            lines.append(f"  {url}")
     lines.append(f"بعرض {offset + 1}-{offset + len(products)} من {total} منتج.")
     if offset + len(products) < total:
         lines.append('اكتب "المزيد" لباقي المنتجات، أو اختار رقم.')
