@@ -47,3 +47,115 @@ def test_english_normal_question_passes_to_agent() -> None:
     decision = route("How much is the creatine?")
     assert decision.action == "pass"
     assert decision.language == "en"
+
+
+def test_complaint_arabic_hands_off() -> None:
+    decision = route("وصلني المنتج تالف، وأنا غاضب")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "complaint"
+    assert decision.language == "ar"
+    assert decision.text != ""
+    assert "فريق" in decision.text or "الفريق" in decision.text
+
+
+def test_complaint_english_hands_off() -> None:
+    decision = route("I am angry, the product arrived damaged")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "complaint"
+    assert decision.language == "en"
+    assert decision.text != ""
+    assert "team" in decision.text.lower()
+
+
+def test_order_status_arabic_hands_off() -> None:
+    decision = route("وين طلبي؟")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "needs_authority"
+    assert decision.language == "ar"
+    assert decision.text != ""
+    assert "الفريق" in decision.text
+
+
+def test_order_status_english_hands_off() -> None:
+    decision = route("where is my order?")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "needs_authority"
+    assert decision.language == "en"
+    assert decision.text != ""
+    assert "team" in decision.text.lower()
+
+
+def test_payment_problem_arabic_hands_off() -> None:
+    decision = route("تم خصم المبلغ ولا وصلني المنتج")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "needs_authority"
+    assert decision.language == "ar"
+    assert decision.text != ""
+
+
+def test_payment_problem_english_hands_off() -> None:
+    decision = route("I was charged but I did not receive my order")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "needs_authority"
+    assert decision.language == "en"
+    assert decision.text != ""
+
+
+def test_precedence_health_before_complaint() -> None:
+    decision = route("أنا حامل والمنتج تالف")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "health_referral"
+
+
+def test_precedence_complaint_before_human_request() -> None:
+    decision = route("المنتج تالف، عايز أتكلم مع موظف")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "complaint"
+
+
+def test_precedence_complaint_before_order_payment() -> None:
+    decision = route("المنتج تالف، وين طلبي؟")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "complaint"
+
+
+def test_return_policy_question_passes_to_agent() -> None:
+    decision = route("ماهي سياسة الاسترجاع؟")
+    assert decision.action == "pass"
+    assert decision.handoff_reason is None
+
+
+def test_shipping_policy_question_passes_to_agent() -> None:
+    decision = route("كم تستغرق مدة الشحن؟")
+    assert decision.action == "pass"
+    assert decision.handoff_reason is None
+
+
+def test_exchange_policy_question_passes_to_agent() -> None:
+    decision = route("أريد استبدال المنتج")
+    assert decision.action == "pass"
+    assert decision.handoff_reason is None
+
+
+def test_order_word_in_purchase_intent_passes_to_agent() -> None:
+    decision = route("كيف أطلب هذا المنتج؟")
+    assert decision.action == "pass"
+    assert decision.handoff_reason is None
+
+
+def test_complaint_reply_has_no_refund_promise() -> None:
+    decision = route("المنتج تالف")
+    text = decision.text.lower()
+    assert "مبلغ" not in text
+    assert "استرداد" not in text
+    assert "بديل" not in text
+    assert "تعويض" not in text
+    assert "توقيت" not in text
+    assert "whatsapp" not in text
+    assert "واتساب" not in text
+    assert "phone" not in text
+    assert "تليفون" not in text
+    assert "email" not in text
+    assert "إيميل" not in text
+    assert "موقع" not in text
+    assert "website" not in text

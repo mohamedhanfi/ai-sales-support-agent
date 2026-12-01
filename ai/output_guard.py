@@ -4,6 +4,9 @@ Every AI reply passes through this pure function before it is sent:
 
 * every price mentioned in the reply must exist in that run's tool output;
 * a disease-treatment or cure claim is blocked.
+* the model's own words (outside ``[[block:<id>]]`` blocks) must not contain:
+  URLs, prices, Markdown, "متاح حاليًا"/"available now", handoff claims
+  without a tool call, or product/brand names not in this turn's tool results.
 
 Price checking has two layers:
 
@@ -26,6 +29,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from database.search.normalize import normalize, normalize_digits
 
@@ -33,12 +37,41 @@ _AMOUNT_QUANTUM = Decimal("0.01")
 # Short names ("2 kg", "واي") are too ambiguous to associate by proximity.
 _MIN_PRODUCT_NAME_LENGTH = 4
 
+# Block markers: ``[[block:<block_id>]]``.
+_BLOCK_MARKER_RE = re.compile(r"\[\[block:([^\]]+)\]\]")
+
+# Agent-led mode restrictions apply only when AGENT_MODE=agent_led.
+try:
+    from ai.config import ai_settings
+
+    _AGENT_LED_MODE = ai_settings.agent_mode == "agent_led"
+except Exception:  # pragma: no cover - settings not available in tests
+    _AGENT_LED_MODE = False
+
 # Facts block parsing (agent writes every reply; see SID 5.2 and 5.8).
 _OPTION_ROW_RE = re.compile(r"^(\d+)\s*[.)\-]\s*(.+)$")
 _COUNT_RE = re.compile(r"\d+")
 _DATA_LABELS = frozenset(
     normalize(label)
     for label in ("المقاس", "السعر", "الوزن", "السعرات", "size", "price", "weight")
+)
+
+# Markdown patterns that are not allowed in the model's own words.
+_MARKDOWN_RE = re.compile(
+    r"(\*\*|__)(.+?)\1|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|^[ \t]{0,3}#{1,6}[ \t]*"
+)
+
+# "Available now" / "متاح حاليًا" - must not appear in model's own words.
+_AVAILABLE_NOW_RE = re.compile(
+    r"متاح حاليا|متاح حالياً|available now|in stock|متوفر حالياً", re.IGNORECASE
+)
+
+# Handoff claim patterns in model's own words (without tool call).
+_HANDOFF_CLAIM_RE = re.compile(
+    r"طلبت من الفريق|طلبت من حد|طلبت من موظف|هحوّلك|هحّولك|"
+    r"i asked the team|i asked a team member|i forwarded it|i've asked|"
+    r"i've forwarded|i contacted the team|i contacted a human",
+    re.IGNORECASE,
 )
 
 
@@ -540,12 +573,22 @@ def check_reply(
     text: str,
     tool_prices: list[PriceValue] | tuple[PriceValue, ...] = (),
     required_facts: tuple[str, ...] = (),
+    blocks: list[dict[str, Any]] | None = None,
+    tool_product_names: tuple[str, ...] = (),
+    handoff_called: bool = False,
 ) -> GuardDecision:
     """Return whether ``text`` is safe to send.
 
     ``required_facts`` carries the authoritative catalog data (item names, sizes,
     prices) that the model was asked to keep. When the reply drops or rewrites
     one of them, it is blocked instead of guessed.
+
+    ``blocks`` are the customer-ready blocks from tool results. The text inside
+    blocks is written by code and is exempt from the model's-own-words checks.
+    ``tool_product_names`` are product/brand names returned by tools this turn;
+    the model may mention them but not others.
+    ``handoff_called`` is ``True`` when ``request_human_handoff`` was called
+    this turn; without it, a handoff claim in the model's words is a violation.
     """
 
     if _medical_claim(text):
@@ -554,12 +597,76 @@ def check_reply(
     if required_facts and not _facts_preserved(text, required_facts):
         return GuardDecision(ok=False, blocked_reason="facts_not_preserved")
 
+    # Split text into model's own words (outside blocks) and block text.
+    model_words = _strip_blocks(text, blocks or [])
+
+    # Price grounding only on the model's own words.
     prices = [price for price in tool_prices if price.amount is not None]
-    for claim in _claims(text):
-        if not _grounded(text, claim, prices):
+    for claim in _claims(model_words):
+        if not _grounded(model_words, claim, prices):
             return GuardDecision(ok=False, blocked_reason="price_not_grounded")
 
+    # --- Part 6: model's-own-words checks (agent_led mode only) ---
+    if _AGENT_LED_MODE:
+        # URLs not allowed in model's own words.
+        if _URL_RE.search(model_words):
+            return GuardDecision(ok=False, blocked_reason="url_in_model_words")
+
+        # Markdown not allowed in model's own words.
+        if _MARKDOWN_RE.search(model_words):
+            return GuardDecision(ok=False, blocked_reason="markdown_in_model_words")
+
+        # "متاح حاليًا" / "available now" not allowed.
+        if _AVAILABLE_NOW_RE.search(model_words):
+            return GuardDecision(ok=False, blocked_reason="availability_claim")
+
+        # Handoff claim without tool call.
+        if _HANDOFF_CLAIM_RE.search(model_words) and not handoff_called:
+            return GuardDecision(
+                ok=False, blocked_reason="handoff_claim_without_tool"
+            )
+
+        # Product/brand names not in tool results.
+        if tool_product_names:
+            for name in _extract_names(model_words):
+                if name not in tool_product_names:
+                    return GuardDecision(
+                        ok=False, blocked_reason="unknown_product_or_brand"
+                    )
+
     return GuardDecision(ok=True)
+
+
+def _strip_blocks(
+    text: str, blocks: list[dict[str, Any]]
+) -> str:
+    """Return ``text`` with block content removed, keeping only the model's
+    own words. Unknown markers are left as-is (they will be stripped by the
+    composer)."""
+
+    blocks_by_id = {b.get("block_id"): b for b in blocks if b.get("block_id")}
+
+    def _replace(match: re.Match[str]) -> str:
+        block_id = match.group(1)
+        if block_id in blocks_by_id:
+            return ""  # Remove block content from model's words
+        return match.group(0)  # Keep unknown markers
+
+    return _BLOCK_MARKER_RE.sub(_replace, text)
+
+
+def _extract_names(text: str) -> list[str]:
+    """Extract candidate product/brand names from text.
+
+    Simple heuristic: capitalized words or quoted phrases. Used to detect
+    names the model invented that are not in tool results.
+    """
+    names: list[str] = []
+    for match in re.finditer(r"[A-Za-z\u0621-\u064a][A-Za-z\u0621-\u064a\s]{2,}", text):
+        candidate = match.group(0).strip()
+        if len(candidate) >= 3:
+            names.append(normalize(candidate))
+    return names
 
 
 def _medical_claim(text: str) -> bool:

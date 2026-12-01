@@ -51,13 +51,20 @@ DETAIL_FIELDS = (
 
 @dataclass(frozen=True)
 class ToolResult:
-    """One tool call and its structured output."""
+    """One tool call and its structured output.
+
+    ``block`` is customer-ready text written by code from the database
+    (SID 5.4 / Part 6). The model must never retype names, prices or URLs
+    from it; it only places ``[[block:<id>]]`` markers where the block
+    belongs.
+    """
 
     name: str
     arguments: dict[str, Any]
     source: dict[str, Any]
     data: dict[str, Any]
     prices: tuple[PriceValue, ...] = field(default_factory=tuple)
+    block: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {

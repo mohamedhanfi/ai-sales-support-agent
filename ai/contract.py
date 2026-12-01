@@ -19,7 +19,12 @@ FunnelStage = Literal["discover", "category", "brand", "product", "details"]
 
 
 class FunnelState(BaseModel):
-    """Code-driven product funnel state saved per conversation (SID 12.3)."""
+    """Code-driven product funnel state saved per conversation (SID 12.3).
+
+    Part 6 additions: ``last_shown`` records what the customer last saw so
+    ``الثاني`` / ``ده`` / ``عرض الباقي`` can resolve to a concrete item.
+    ``selected`` records the brand/product/variant the customer chose.
+    """
 
     stage: FunnelStage = "discover"
     category_key: str | None = None
@@ -32,6 +37,9 @@ class FunnelState(BaseModel):
     brand_offset: int = 0
     product_offset: int = 0
     last_options: list[dict[str, Any]] = Field(default_factory=list)
+    # Part 6: state written by tools, not by the model.
+    last_shown: dict[str, Any] | None = None
+    selected: dict[str, Any] | None = None
 
 
 class Message(BaseModel):
@@ -98,6 +106,9 @@ class GenerateReplyResult(BaseModel):
     fallback_used: bool = False
     primary_error: str | None = None
     funnel_state: FunnelState = Field(default_factory=FunnelState)
+    blocks_used: list[str] = Field(default_factory=list)
+    auto_appended_blocks: list[str] = Field(default_factory=list)
+    unknown_markers: list[str] = Field(default_factory=list)
 
 
 __all__ = [

@@ -19,6 +19,7 @@ from ai.tools.payloads import (
     price_value,
     product_payload,
     source,
+    variant_block,
     variant_payload,
 )
 from ai.tools.validation import optional_int, optional_price, require_int
@@ -127,6 +128,13 @@ def get_variants(
             "variants": [variant_payload(variant) for variant in window],
         },
         prices=prices,
+        block=variant_block(
+            block_id="get_variants",
+            variants=[variant_payload(variant) for variant in window],
+            product_name=product.name,
+            offset=page_offset,
+            total=total,
+        ),
     )
 
 

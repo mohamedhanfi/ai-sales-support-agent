@@ -173,14 +173,243 @@ def details_payload(details: VariantDetails) -> dict[str, Any]:
     }
 
 
+def brand_block(
+    *,
+    block_id: str,
+    brands: list[dict[str, Any]],
+    offset: int,
+    total: int,
+    language: str = "ar",
+) -> dict[str, Any]:
+    """Build a customer-ready brand list block.
+
+    One line per brand: ``• <brand> (<n> products)``. Page of 8 max.
+    """
+    page = brands[:8]
+    shown = [
+        {
+            "n": index,
+            "id": brand.get("brand_key", ""),
+            "key": brand.get("brand_key", ""),
+            "label": brand.get("brand") or brand.get("brand_en") or "",
+            "product_count": brand.get("product_count", 0),
+        }
+        for index, brand in enumerate(page, start=offset + 1)
+    ]
+    lines = [
+        f"• {item['label']} ({item['product_count']} منتج)"
+        for item in shown
+    ]
+    if offset + len(page) < total:
+        lines.append(f"المزيد متاح: {total - (offset + len(page))}")
+    text = "\n".join(lines)
+    return {
+        "block_id": block_id,
+        "block_text": text,
+        "meta": {
+            "total_matches": total,
+            "returned": len(page),
+            "truncated": offset + len(page) < total,
+            "next_offset": offset + len(page) if offset + len(page) < total else None,
+            "shown_items": shown,
+        },
+    }
+
+
+def product_block(
+    *,
+    block_id: str,
+    products: list[dict[str, Any]],
+    offset: int,
+    total: int,
+    language: str = "ar",
+) -> dict[str, Any]:
+    """Build a customer-ready product list block.
+
+    One line per product: ``• <product name> — <n> sizes``. Page of 5 max.
+    """
+    page = products[:5]
+    shown = [
+        {
+            "n": index,
+            "id": product.get("product_id", ""),
+            "key": str(product.get("product_id", "")),
+            "label": product.get("name", ""),
+            "variant_count": product.get("variant_count", 0),
+        }
+        for index, product in enumerate(page, start=offset + 1)
+    ]
+    lines = [
+        f"• {item['label']} — {item['variant_count']} مقاس"
+        for item in shown
+    ]
+    if offset + len(page) < total:
+        lines.append(f"المزيد متاح: {total - (offset + len(page))}")
+    text = "\n".join(lines)
+    return {
+        "block_id": block_id,
+        "block_text": text,
+        "meta": {
+            "total_matches": total,
+            "returned": len(page),
+            "truncated": offset + len(page) < total,
+            "next_offset": offset + len(page) if offset + len(page) < total else None,
+            "shown_items": shown,
+        },
+    }
+
+
+def variant_block(
+    *,
+    block_id: str,
+    variants: list[dict[str, Any]],
+    product_name: str,
+    offset: int,
+    total: int,
+    language: str = "ar",
+) -> dict[str, Any]:
+    """Build a customer-ready variant list block.
+
+    One line per variant:
+    ``• <size> — <servings if known> — <price> <currency>``.
+    Missing price shows ``السعر غير متوفر``.
+    """
+    page = variants[:5]
+    shown = [
+        {
+            "n": index,
+            "id": variant.get("variant_id", ""),
+            "key": str(variant.get("variant_id", "")),
+            "label": variant.get("size_label") or "",
+            "size_label": variant.get("size_label") or "",
+            "servings": variant.get("servings"),
+            "price": variant.get("price"),
+            "currency": variant.get("currency") or "",
+        }
+        for index, variant in enumerate(page, start=offset + 1)
+    ]
+    price_missing = "السعر غير متوفر"
+    lines = []
+    for item in shown:
+        size = item["size_label"] or ""
+        servings = item["servings"]
+        servings_text = f"{servings} جرعة" if servings else ""
+        price = item["price"]
+        currency = item["currency"]
+        price_text = f"{price} {currency}".strip() if price is not None else price_missing
+        parts = [p for p in [size, servings_text, price_text] if p]
+        lines.append(f"• {' — '.join(parts)}")
+    if offset + len(page) < total:
+        lines.append(f"المزيد متاح: {total - (offset + len(page))}")
+    text = "\n".join(lines)
+    return {
+        "block_id": block_id,
+        "block_text": text,
+        "meta": {
+            "total_matches": total,
+            "returned": len(page),
+            "truncated": offset + len(page) < total,
+            "next_offset": offset + len(page) if offset + len(page) < total else None,
+            "shown_items": shown,
+        },
+    }
+
+
+def details_block(
+    *,
+    block_id: str,
+    details: dict[str, Any],
+    requested: tuple[str, ...] = (),
+    language: str = "ar",
+) -> dict[str, Any]:
+    """Build a customer-ready details block.
+
+    Only requested fields, skipping nulls, plus the product URL of the
+    chosen variant.
+    """
+    field_labels = {
+        "ar": {
+            "size": "المقاس",
+            "servings": "عدد الجرعات",
+            "price": "السعر",
+            "flavors": "النكهات",
+            "description": "الوصف",
+            "specifications": "المواصفات",
+            "suitable_for": "مناسب لـ",
+            "warnings": "تحذيرات",
+            "ingredients": "المكونات",
+        },
+        "en": {
+            "size": "Size",
+            "servings": "Servings",
+            "price": "Price",
+            "flavors": "Flavor",
+            "description": "Description",
+            "specifications": "Specifications",
+            "suitable_for": "Suitable for",
+            "warnings": "Warnings",
+            "ingredients": "Ingredients",
+        },
+    }
+    labels = field_labels.get(language, field_labels["ar"])
+    fields = list(requested) or [
+        "size",
+        "servings",
+        "price",
+        "flavors",
+        "description",
+        "specifications",
+        "suitable_for",
+        "warnings",
+        "ingredients",
+    ]
+    lines = [f"تفاصيل {details.get('name', '')}:"]
+    for field_name in fields:
+        value = details.get(field_name)
+        if value in (None, [], ""):
+            continue
+        if field_name == "price":
+            lines.append(f"• {labels[field_name]}: {value}")
+        elif field_name == "flavors" and isinstance(value, list):
+            lines.append(f"• {labels[field_name]}: {', '.join(value)}")
+        else:
+            lines.append(f"• {labels[field_name]}: {value}")
+    product_url = details.get("product_url")
+    if product_url:
+        lines.append(f"• الرابط: {product_url}")
+    text = "\n".join(lines)
+    return {
+        "block_id": block_id,
+        "block_text": text,
+        "meta": {
+            "total_matches": 1,
+            "returned": 1,
+            "truncated": False,
+            "next_offset": None,
+            "shown_items": [
+                {
+                    "n": 1,
+                    "id": details.get("variant_id", ""),
+                    "key": str(details.get("variant_id", "")),
+                    "label": details.get("name", ""),
+                }
+            ],
+        },
+    }
+
+
 __all__ = [
     "bounded_limit",
+    "brand_block",
+    "details_block",
     "details_payload",
     "json_value",
     "page_payload",
     "price_value",
     "prices_from_products",
+    "product_block",
     "product_payload",
     "source",
+    "variant_block",
     "variant_payload",
 ]

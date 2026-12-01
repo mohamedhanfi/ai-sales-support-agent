@@ -28,6 +28,8 @@ from ai.tools.list_brands import SCHEMA as _LIST_BRANDS_SCHEMA
 from ai.tools.list_brands import call as _list_brands
 from ai.tools.list_products import SCHEMA as _LIST_PRODUCTS_SCHEMA
 from ai.tools.list_products import call as _list_products
+from ai.tools.store_info import SCHEMA as _STORE_INFO_SCHEMA
+from ai.tools.store_info import call as _store_info
 from ai.tools.validation import ToolArgumentError, require_arguments
 
 ToolCall = Callable[[Session, dict[str, Any]], ToolResult]
@@ -39,6 +41,7 @@ _TOOLS: tuple[tuple[dict[str, Any], ToolCall], ...] = (
     (_GET_VARIANTS_SCHEMA, _get_variants),
     (_GET_DETAILS_SCHEMA, _get_details),
     (_COMPARE_VARIANTS_SCHEMA, _compare_variants),
+    (_STORE_INFO_SCHEMA, _store_info),
     (_HANDOFF_SCHEMA, _human_handoff),
 )
 

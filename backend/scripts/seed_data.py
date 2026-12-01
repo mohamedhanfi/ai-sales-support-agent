@@ -7,8 +7,7 @@ Usage (from the repository root)::
 
 By default the script rebuilds the catalog: it removes existing products and
 variants, imports the approved ``Main Products`` workbook, refreshes the clean
-catalog files under ``Data/clean/``, and imports the policies and FAQs from
-``Data/source/``.
+catalog files, and imports the policies and FAQs from ``Data/source/``.
 """
 
 from __future__ import annotations
@@ -96,3 +95,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

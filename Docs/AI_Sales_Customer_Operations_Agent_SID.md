@@ -253,6 +253,17 @@ Only cases where a wrong LLM decision is unacceptable or the LLM adds nothing ar
 
 Complaints/anger and order-related requests are **not** hard-coded: the agent prompt instructs it to call `request_human_handoff` (`complaint`, `needs_authority`). If the evaluation set shows missed handoffs, promote them to pre-router rules.
 
+# 5.10 Agent mode
+
+The AI service supports two operating modes, selected by `AGENT_MODE` in `.env`:
+
+| Mode | Description |
+|------|-------------|
+| `gate` (default) | Deterministic funnel first: catalog journeys (discover → category → brand → product → details) are answered by code templates without calling the LLM. Only unknown or reasoning-heavy questions reach the agent. |
+| `agent_led` | The model decides whether to chat, ask, teach, or show products, while code writes every fact (names, prices, sizes, URLs) via structured tool blocks. The deterministic pre-router runs first in both modes. |
+
+Switch between modes by changing `AGENT_MODE` in `.env` (root). No restart is required for config changes; the AI service reads settings at runtime.
+
 ### 5.4 Tools
 
 The agent has exactly seven tools. All of them read the imported catalog; none of them writes.

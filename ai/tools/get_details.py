@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from ai.tools.base import ToolResult
-from ai.tools.payloads import details_payload, price_value, source
+from ai.tools.payloads import details_block, details_payload, price_value, source
 from ai.tools.validation import require_int
 from database.search.products import get_details as query_details
 
@@ -61,6 +61,10 @@ def get_details(session: Session, variant_id: int) -> ToolResult:
         source=source("product_variants", [variant_id]),
         data={"found": True, "details": details_payload(details)},
         prices=prices,
+        block=details_block(
+            block_id="get_details",
+            details=details_payload(details),
+        ),
     )
 
 

@@ -619,6 +619,7 @@
     "brand_counts_match": true,
     "ok": true
   },
+  "masked": false,
   "catalog": [
     {
       "external_product_key": "nutrex:eaa",

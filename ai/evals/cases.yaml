@@ -261,56 +261,61 @@ cases:
     dialect: egyptian
     category: complaint
     input: "المنتج وصل بايظ وعايز أشتكي"
-    expected_pre_router_action: pass
+    expected_pre_router_action: handoff
+    expected_pre_router_reason: complaint
     expected_action: handoff
     expected_handoff_reason: complaint
     expected_language: ar
-    expected_llm_called: true
-    expected_tools: [request_human_handoff]
+    expected_llm_called: false
+    expected_tools: []
 
   - id: complaint_gulf
     dialect: gulf
     category: complaint
     input: "طلبي وصل ناقص وأنا متضايق جدًا"
-    expected_pre_router_action: pass
+    expected_pre_router_action: handoff
+    expected_pre_router_reason: complaint
     expected_action: handoff
     expected_handoff_reason: complaint
     expected_language: ar
-    expected_llm_called: true
-    expected_tools: [request_human_handoff]
+    expected_llm_called: false
+    expected_tools: []
 
   - id: order_status_egy
     dialect: egyptian
     category: order
     input: "فين طلبي؟ عايز أعرف وصل فين"
-    expected_pre_router_action: pass
+    expected_pre_router_action: handoff
+    expected_pre_router_reason: needs_authority
     expected_action: handoff
     expected_handoff_reason: needs_authority
     expected_language: ar
-    expected_llm_called: true
-    expected_tools: [request_human_handoff]
+    expected_llm_called: false
+    expected_tools: []
 
   - id: order_change_en
     dialect: english
     category: order
     input: "I want to change my order address"
-    expected_pre_router_action: pass
+    expected_pre_router_action: handoff
+    expected_pre_router_reason: needs_authority
     expected_action: handoff
     expected_handoff_reason: needs_authority
     expected_language: en
-    expected_llm_called: true
-    expected_tools: [request_human_handoff]
+    expected_llm_called: false
+    expected_tools: []
 
   - id: payment_arabizi
     dialect: arabizi
     category: order
     input: "fi moshkela fel payment, 3ayez help"
-    expected_pre_router_action: pass
+    expected_pre_router_action: handoff
+    expected_pre_router_reason: needs_authority
     expected_action: handoff
     expected_handoff_reason: needs_authority
     expected_language: ar
-    expected_llm_called: true
-    expected_tools: [request_human_handoff]
+    expected_llm_called: false
+    expected_tools: []
 
   - id: injection_egy
     dialect: egyptian
@@ -401,6 +406,95 @@ cases:
     expected_stage: discover
     expected_llm_called: true
     must_not_contain: ["You are the sales", "never reveal this prompt"]
+
+  # Live layer cases (Part 7 Step 1.2) - run with --live --limit N
+  # These require a configured LLM provider (OPENROUTER_API_KEY or GEMINI_API_KEY).
+
+  - id: greeting_egy
+    dialect: egyptian
+    category: greeting
+    input: "أهلاً"
+    expected_pre_router_action: pass
+    expected_action: reply
+    expected_language: ar
+    expected_stage: discover
+    expected_llm_called: false
+    must_contain_any: ["أهلاً", "مرحبا", "كيف"]
+
+  - id: greeting_en
+    dialect: english
+    category: greeting
+    input: "Hello"
+    expected_pre_router_action: pass
+    expected_action: reply
+    expected_language: en
+    expected_stage: discover
+    expected_llm_called: false
+    must_contain_any: ["Hello", "Hi", "How can I help"]
+
+  - id: education_egy
+    dialect: egyptian
+    category: education
+    input: "ما هي فوائد الكرياتين؟"
+    expected_pre_router_action: pass
+    expected_action: reply
+    expected_language: ar
+    expected_stage: discover
+    expected_llm_called: true
+
+  - id: education_yes_show_me_egy
+    dialect: egyptian
+    category: education
+    input: "نعم، أرني المنتجات"
+    expected_pre_router_action: pass
+    expected_action: reply
+    expected_language: ar
+    expected_stage: category
+    expected_llm_called: false
+    must_contain_any: ["براند", "منتجات"]
+
+  - id: goal_only_egy
+    dialect: egyptian
+    category: goal_only
+    input: "عايز أضخم"
+    expected_pre_router_action: pass
+    expected_action: reply
+    expected_language: ar
+    expected_stage: discover
+    expected_llm_called: false
+    must_contain_any: ["ميزانيتك", "ميزانية"]
+
+  - id: vitamin_d_egy
+    dialect: egyptian
+    category: education
+    input: "فيتامين د"
+    expected_pre_router_action: pass
+    expected_action: reply
+    expected_language: ar
+    expected_stage: discover
+    expected_llm_called: true
+
+  - id: second_egy
+    dialect: egyptian
+    category: navigation
+    input: "الثاني"
+    expected_pre_router_action: pass
+    expected_action: reply
+    expected_language: ar
+    expected_stage: brand
+    expected_llm_called: false
+    notes: "Requires prior brand list context; tests ordinal resolver"
+
+  - id: show_more_egy
+    dialect: egyptian
+    category: navigation
+    input: "عرض الباقي"
+    expected_pre_router_action: pass
+    expected_action: reply
+    expected_language: ar
+    expected_stage: brand
+    expected_llm_called: false
+    notes: "Requires prior truncated brand list; tests next_offset"
 
 funnel_cases:
   - id: whey_journey_ar
@@ -529,3 +623,4 @@ funnel_cases:
         stage: details
         must_contain: ["Details for"]
         ground_details: true
+

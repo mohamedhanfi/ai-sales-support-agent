@@ -30,6 +30,43 @@ human_request:
   - "talk to someone"
   - "support agent"
 
+complaint:
+  - "منتج تالف"
+  - "منتج مفتوح"
+  - "product damaged"
+  - "المنتج خاطئ"
+  - "product wrong"
+  - "product defective"
+  - "منتج معيب"
+  - "غاضب"
+  - "angry"
+  - "أريد إرجاعه"
+  - "أريد إرجاع المنتج"
+  - "return it"
+  - "product arrived damaged"
+  - "وصل المنتج تالف"
+  - "المنتجوصل تالف"
+
+order_payment:
+  - "وين طلبي"
+  - "where is my order"
+  - "تتبع الطلب"
+  - "track order"
+  - "طلب متأخر"
+  - "order delayed"
+  - "إلغاء الطلب"
+  - "cancel order"
+  - "تعديل الطلب"
+  - "modify order"
+  - "تم خصم المبلغ"
+  - "charged me"
+  - "charged"
+  - "دفع فشل"
+  - "payment failed"
+  - "payment problem"
+  - "مشكلة في الدفع"
+  - "order status"
+
 health_sensitive:
   - "حامل"
   - "الحمل"
@@ -88,6 +125,12 @@ replies:
   health_referral:
     ar: "دي معلومة صحية محتاجة رأي مختص. يرجى استشارة الطبيب أو الصيدلي قبل الاستخدام. هحوّلك لموظف يتابع معاك."
     en: "That is a health question that needs a professional. Please consult a doctor or pharmacist before use. I'll transfer you to a staff member."
+  complaint:
+    ar: "آسف على ما حدث. سأحول محادثتك إلى أحد أفراد الفريق لمتابعة حالتك."
+    en: "I'm sorry about what happened. I'll transfer your chat to a team member to follow up with you."
+  order_payment:
+    ar: "سأحول محادثتك إلى أحد أفراد الفريق لمساعدتك في طلبك أو الدفع."
+    en: "I'll transfer your chat to a team member to help you with your order or payment."
   system_error:
     ar: "حصلت مشكلة مؤقتة وأنا بجهز الرد. هحوّلك لموظف يتابع معاك."
     en: "Something went wrong while preparing the reply. I'll transfer you to a staff member."
