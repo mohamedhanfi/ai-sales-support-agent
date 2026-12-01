@@ -7,7 +7,7 @@ Usage (from the repository root)::
 
 By default the script rebuilds the catalog: it removes existing products and
 variants, imports the approved ``Main Products`` workbook, refreshes the clean
-catalog files, and imports the policies and FAQs from ``Data/private/source/``.
+catalog files, and imports the policies and FAQs from ``Data/source/``.
 """
 
 from __future__ import annotations
@@ -28,9 +28,9 @@ from backend.ingestion.product_importer import (
 )
 from database.session import session_scope
 
-DEFAULT_SOURCE = Path("Data/private/source/main_products.xlsx")
-DEFAULT_POLICIES = Path("Data/private/source/policies.json")
-DEFAULT_FAQS = Path("Data/private/source/faqs.json")
+DEFAULT_SOURCE = Path("Data/source/main_products.xlsx")
+DEFAULT_POLICIES = Path("Data/source/policies.json")
+DEFAULT_FAQS = Path("Data/source/faqs.json")
 DEFAULT_CLEAN_JSON = Path("Data/private/clean/products_clean.json")
 DEFAULT_CLEANING_REPORT = Path("Data/private/clean/cleaning_report.md")
 DEFAULT_REPORT_DIR = Path("Data/work/reports")
@@ -38,7 +38,7 @@ DEFAULT_REPORT_DIR = Path("Data/work/reports")
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Seed products and knowledge from Data/private/source."
+        description="Seed products and knowledge from Data/source."
     )
     parser.add_argument("--source", default=str(DEFAULT_SOURCE))
     parser.add_argument("--policies", default=str(DEFAULT_POLICIES))
@@ -95,3 +95,6 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+
