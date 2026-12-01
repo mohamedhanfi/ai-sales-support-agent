@@ -122,6 +122,7 @@ export function InboxView() {
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">(
     "checking",
   );
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   const refreshList = useCallback(async () => {
     try {
@@ -151,6 +152,7 @@ export function InboxView() {
         (r) => r.status === "NEEDS_ATTENTION",
       ).length;
       setCount(attention);
+      setLastUpdated(new Date());
     } catch {
       setApiStatus("offline");
     } finally {
@@ -330,6 +332,8 @@ export function InboxView() {
           loading={loading}
           attentionCount={conversations.filter((c) => c.status === "NEEDS_ATTENTION").length}
           apiStatus={apiStatus}
+          lastUpdated={lastUpdated}
+          onRefresh={refreshList}
         />
       </div>
 

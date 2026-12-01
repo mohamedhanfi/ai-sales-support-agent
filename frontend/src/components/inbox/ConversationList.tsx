@@ -20,6 +20,8 @@ interface ConversationListProps {
   loading: boolean;
   attentionCount: number;
   apiStatus: "checking" | "online" | "offline";
+  lastUpdated: Date | null;
+  onRefresh: () => void;
 }
 
 export function ConversationList({
@@ -33,6 +35,8 @@ export function ConversationList({
   loading,
   attentionCount,
   apiStatus,
+  lastUpdated,
+  onRefresh,
 }: ConversationListProps) {
   return (
     <section className="flex min-h-0 flex-1 flex-col border-e border-line bg-surface">
@@ -148,6 +152,19 @@ export function ConversationList({
       <div className="flex items-center justify-between gap-2 border-t border-line px-3.5 py-2 text-[11px] text-muted">
         <span>{attentionCount} محادثة تحتاج تدخل</span>
         <span className="flex items-center gap-1.5">
+          {lastUpdated ? (
+            <span title={lastUpdated.toLocaleString()}>
+              {lastUpdated.toLocaleTimeString()}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="rounded border border-line px-1.5 py-0.5 text-[10px] hover:bg-bg"
+            aria-label="تحديث"
+          >
+            ↻
+          </button>
           <span
             aria-hidden="true"
             className={`size-2 rounded-full ${
