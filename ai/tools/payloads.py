@@ -66,6 +66,11 @@ def variant_payload(variant) -> dict[str, Any]:
 def product_payload(
     product: ProductResult, *, variants: bool = False
 ) -> dict[str, Any]:
+    priced = [v for v in product.variants if v.price is not None]
+    min_price = min((v.price for v in priced), default=None)
+    max_price = max((v.price for v in priced), default=None)
+    currency = (priced[0].currency if priced else (product.variants[0].currency if product.variants else None))
+    rep = min(priced, key=lambda v: v.price) if priced else (product.variants[0] if product.variants else None)
     payload: dict[str, Any] = {
         "product_id": product.product_id,
         "name": product.name,
@@ -74,6 +79,10 @@ def product_payload(
         "category_key": product.category_key,
         "subtypes": list(product.subtypes),
         "variant_count": len(product.variants),
+        "min_price": json_value(min_price),
+        "max_price": json_value(max_price),
+        "currency": currency,
+        "product_url": (rep.product_url if rep is not None else None),
     }
     if variants:
         payload["variants"] = [
@@ -236,13 +245,24 @@ def product_block(
             "key": str(product.get("product_id", "")),
             "label": product.get("name", ""),
             "variant_count": product.get("variant_count", 0),
+            "min_price": product.get("min_price"),
+            "max_price": product.get("max_price"),
+            "currency": product.get("currency") or "EGP",
+            "product_url": product.get("product_url"),
         }
         for index, product in enumerate(page, start=offset + 1)
     ]
-    lines = [
-        f"• {item['label']} — {item['variant_count']} مقاس"
-        for item in shown
-    ]
+    lines = []
+    for item in shown:
+        price_part = ""
+        if item["min_price"] is not None:
+            if item["max_price"] is not None and item["max_price"] != item["min_price"]:
+                price_part = f" — {item['min_price']}-{item['max_price']} {item['currency']}"
+            else:
+                price_part = f" — {item['min_price']} {item['currency']}"
+        lines.append(f"• {item['label']} — {item['variant_count']} مقاس{price_part}")
+        if item["product_url"]:
+            lines.append(f"  {item['product_url']}")
     if offset + len(page) < total:
         lines.append(f"المزيد متاح: {total - (offset + len(page))}")
     text = "\n".join(lines)

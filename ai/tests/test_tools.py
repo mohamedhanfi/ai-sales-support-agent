@@ -191,6 +191,10 @@ def test_list_products_stays_compact(session: Session) -> None:
         "category_key",
         "subtypes",
         "variant_count",
+        "min_price",
+        "max_price",
+        "currency",
+        "product_url",
     }
     assert result.prices[0].amount == Decimal("1500")
 
