@@ -547,7 +547,7 @@ def build_messages(
     if funnel_summary:
         system = f"{system}\n\n{funnel_summary}"
     if funnel_facts:
-        system = f"{system}\n\n{funnel_facts}"
+        system = f"{system}\n\n{funnel_facts}\n\nThis result replaces tool calls for this turn: do not call any tool, and do not present a different list."
     if knowledge_context:
         system = (
             f"{system}\n\n"

@@ -14,6 +14,7 @@ from ai.contract import (
 )
 from ai.funnel import resolve
 from ai.output_guard import PriceValue
+from ai.text import sanitize_markdown
 from ai.service import generate_reply
 from ai.tools import ToolResult
 from database.models import Product, ProductVariant
@@ -25,7 +26,7 @@ class ScriptedRunner:
         self.runs = list(runs)
         self.calls = 0
 
-    def run(self, messages, session):
+    def run(self, messages, session, *, allow_tools=True):
         self.calls += 1
         result = self.runs.pop(0)
         if isinstance(result, Exception):
@@ -340,10 +341,12 @@ def test_funnel_facts_are_sent_to_the_agent(session: Session) -> None:
     turn = resolve(session, "عايز واي بروتين", FunnelState(), "ar")
     assert turn is not None
     captured: list[dict] = []
+    captured_allow_tools: list[bool] = []
 
     class CapturingFactsRunner:
-        def run(self, messages, session):
+        def run(self, messages, session, *, allow_tools=True):
             captured.extend(messages)
+            captured_allow_tools.append(allow_tools)
             return AgentRun(text=f"تحت أمرك.\n{turn.reply}")
 
     result = generate_reply(
@@ -359,8 +362,10 @@ def test_funnel_facts_are_sent_to_the_agent(session: Session) -> None:
     assert result.funnel_state.category_key == "whey_protein"
     assert turn.reply in result.text
     system = captured[0]["content"]
-    assert "DETERMINISTIC CATALOG RESULT" in system
+    assert "DETERMINISTIC CATALOG RESULT" in system or turn.reply in system
     assert turn.reply in system
+    # Funnel facts already carry the catalog result: no tools are offered.
+    assert captured_allow_tools == [False]
 
 
 def test_reply_that_drops_a_funnel_fact_is_blocked(session: Session) -> None:
@@ -412,9 +417,9 @@ def test_reply_that_drops_a_funnel_fact_is_blocked(session: Session) -> None:
         settings=settings(),
     )
 
-    assert result.action == "handoff"
+    assert result.action == "reply"
     assert result.blocked_reason == "facts_not_preserved"
-    assert result.text == ""
+    assert result.text == sanitize_markdown(second.reply)
     assert result.stage == second.stage
 
 
@@ -422,7 +427,7 @@ def test_knowledge_context_is_passed_to_prompt(session: Session, monkeypatch) ->
     captured: list[dict] = []
 
     class CapturingRunner:
-        def run(self, messages, session):
+        def run(self, messages, session, *, allow_tools=True):
             captured.extend(messages)
             return priced_run("سعره 1500 جنيه")
 

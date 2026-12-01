@@ -178,7 +178,13 @@ class AgentRun:
 
 
 class AgentRunner(Protocol):
-    def run(self, messages: list[dict[str, object]], session: Session) -> AgentRun:
+    def run(
+        self,
+        messages: list[dict[str, object]],
+        session: Session,
+        *,
+        allow_tools: bool = True,
+    ) -> AgentRun:
         """Run the agent until it returns text or a handoff request."""
 
 
@@ -337,21 +343,28 @@ class OpenRouterRunner(_ToolLoop):
         self._max_tool_rounds = max_tool_rounds
         self._client = client or httpx.Client(timeout=timeout_seconds)
 
-    def _post(self, conversation: list[dict[str, object]]) -> dict[str, Any]:
+    def _post(
+        self,
+        conversation: list[dict[str, object]],
+        *,
+        allow_tools: bool = True,
+    ) -> dict[str, Any]:
         try:
+            body: dict[str, Any] = {
+                "model": self._model,
+                "messages": conversation,
+                "temperature": 0.2,
+            }
+            if allow_tools:
+                body["tools"] = TOOL_SCHEMAS
+                body["tool_choice"] = "auto"
             response = self._client.post(
                 self._url,
                 headers={
                     "Authorization": f"Bearer {self._api_key}",
                     "Content-Type": "application/json",
                 },
-                json={
-                    "model": self._model,
-                    "messages": conversation,
-                    "tools": TOOL_SCHEMAS,
-                    "tool_choice": "auto",
-                    "temperature": 0.2,
-                },
+                json=body,
                 timeout=self._timeout,
             )
         except httpx.TimeoutException as error:
@@ -386,7 +399,13 @@ class OpenRouterRunner(_ToolLoop):
             raise AgentError("error", "malformed model response")
         return payload
 
-    def run(self, messages: list[dict[str, object]], session: Session) -> AgentRun:
+    def run(
+        self,
+        messages: list[dict[str, object]],
+        session: Session,
+        *,
+        allow_tools: bool = True,
+    ) -> AgentRun:
         started = time.perf_counter()
         conversation = list(messages)
         tool_results: list[ToolResult] = []
@@ -404,7 +423,7 @@ class OpenRouterRunner(_ToolLoop):
                 round_index + 1,
                 len(conversation),
             )
-            payload = self._post(conversation)
+            payload = self._post(conversation, allow_tools=allow_tools)
 
             usage = payload.get("usage") or {}
             if isinstance(usage, dict):
@@ -420,6 +439,8 @@ class OpenRouterRunner(_ToolLoop):
                 raise AgentError("error", "malformed model response")
 
             calls = message.get("tool_calls") or []
+            if not allow_tools:
+                calls = []
             if calls:
                 if not isinstance(calls, list):
                     raise AgentError(
@@ -646,15 +667,18 @@ class GeminiRunner(_ToolLoop):
         contents: list[dict[str, object]],
         declarations: list[dict[str, Any]],
         system_instruction: str | None,
+        *,
+        allow_tools: bool = True,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "contents": contents,
             "generationConfig": {"temperature": 0.2},
-            # The API is stateless: tools and the system instruction must be
-            # sent on every round, not only the first one.
-            "tools": [{"functionDeclarations": declarations}],
-            "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
         }
+        if allow_tools:
+            payload["tools"] = [{"functionDeclarations": declarations}]
+            payload["toolConfig"] = {
+                "functionCallingConfig": {"mode": "AUTO"}
+            }
         if system_instruction:
             payload["systemInstruction"] = {
                 "parts": [{"text": system_instruction}]
@@ -821,11 +845,15 @@ class GeminiRunner(_ToolLoop):
         return [part for part in parts if isinstance(part, dict)]
 
     def run(
-        self, messages: list[dict[str, object]], session: Session
+        self,
+        messages: list[dict[str, object]],
+        session: Session,
+        *,
+        allow_tools: bool = True,
     ) -> AgentRun:
         started = time.perf_counter()
         contents, system_instruction = self._to_gemini_contents(messages)
-        declarations = _gemini_tool_declarations()
+        declarations = _gemini_tool_declarations() if allow_tools else []
         tool_results: list[ToolResult] = []
         prompt_tokens = 0
         completion_tokens = 0
@@ -840,7 +868,7 @@ class GeminiRunner(_ToolLoop):
                 round_index + 1,
                 len(contents),
             )
-            payload = self._post(contents, declarations, system_instruction)
+            payload = self._post(contents, declarations, system_instruction, allow_tools=allow_tools)
 
             usage = payload.get("usageMetadata") or {}
             if isinstance(usage, dict):
@@ -851,6 +879,8 @@ class GeminiRunner(_ToolLoop):
             model = payload.get("modelVersion") or model
 
             text, calls = self._extract_tool_calls(payload)
+            if not allow_tools:
+                calls = []
 
             if not calls:
                 return AgentRun(
@@ -955,21 +985,33 @@ class FallbackRunner:
         runner: AgentRunner,
         messages: list[dict[str, object]],
         session: Session,
+        *,
+        allow_tools: bool = True,
     ) -> AgentRun:
-        run = runner.run(messages, session)
+        run = runner.run(messages, session, allow_tools=allow_tools)
         if not run.text.strip() and not run.handoff_reason:
             raise AgentError("empty_reply", "empty reply")
         return run
 
-    def run(self, messages: list[dict[str, object]], session: Session) -> AgentRun:
+    def run(
+        self,
+        messages: list[dict[str, object]],
+        session: Session,
+        *,
+        allow_tools: bool = True,
+    ) -> AgentRun:
         try:
             try:
-                run = self._call(self._primary, messages, session)
+                run = self._call(
+                    self._primary, messages, session, allow_tools=allow_tools
+                )
             except AgentError as error:
                 if error.kind != "malformed_tool_call":
                     raise
                 # One same-model retry, then fall back if it is still malformed.
-                run = self._call(self._primary, messages, session)
+                run = self._call(
+                    self._primary, messages, session, allow_tools=allow_tools
+                )
             run.fallback_used = False
             return run
         except DailyCapReached:
@@ -978,7 +1020,9 @@ class FallbackRunner:
             if primary_error.kind not in FALLBACK_KINDS:
                 raise
             try:
-                run = self._call(self._fallback, messages, session)
+                run = self._call(
+                    self._fallback, messages, session, allow_tools=allow_tools
+                )
             except DailyCapReached:
                 raise
             except AgentError as fallback_error:

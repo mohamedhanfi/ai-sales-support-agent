@@ -95,7 +95,7 @@ def test_funnel_facts_are_rewritten_by_the_agent(
     seen: dict[str, str] = {}
 
     class FakeRunner:
-        def run(self, messages, session):
+        def run(self, messages, session, *, allow_tools=True):
             seen["system"] = messages[0]["content"]
             return AgentRun(text=f"أهلاً!\n{turn.reply}")
 

@@ -69,7 +69,7 @@ class ScriptedRunner:
         self.responses = list(responses)
         self.calls = 0
 
-    def run(self, messages, session):
+    def run(self, messages, session, *, allow_tools=True):
         self.calls += 1
         if not self.responses:
             response = {}
@@ -406,7 +406,7 @@ def test_provider_failure_fallback(session):
     from ai.agent import AgentError
 
     class FailingRunner:
-        def run(self, messages, session):
+        def run(self, messages, session, *, allow_tools=True):
             raise AgentError("timeout", "request timed out")
 
     result = generate_reply(
@@ -423,7 +423,7 @@ def test_daily_cap_fallback(session):
     from ai.agent import DailyCapReached
 
     class CapRunner:
-        def run(self, messages, session):
+        def run(self, messages, session, *, allow_tools=True):
             raise DailyCapReached()
 
     result = generate_reply(

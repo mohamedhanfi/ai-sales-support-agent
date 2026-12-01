@@ -26,7 +26,7 @@ class FakeRunner:
         self.outcomes = list(outcomes)
         self.calls = 0
 
-    def run(self, messages, session):
+    def run(self, messages, session, *, allow_tools=True):
         self.calls += 1
         outcome = self.outcomes.pop(0)
         if isinstance(outcome, Exception):
@@ -196,7 +196,7 @@ def test_service_keeps_the_empty_handoff_when_both_models_fail(
     session: Session,
 ) -> None:
     class FailingRunner:
-        def run(self, messages, session):
+        def run(self, messages, session, *, allow_tools=True):
             raise FallbackFailed(AgentError("server_error", "HTTP 500"))
 
     result = generate_reply(
@@ -218,7 +218,7 @@ def test_service_keeps_the_empty_handoff_when_both_models_fail(
 
 def test_service_carries_the_fallback_flag(session: Session) -> None:
     class FallbackFlagRunner:
-        def run(self, messages, session):
+        def run(self, messages, session, *, allow_tools=True):
             return AgentRun(
                 text="الشحن متاح لكل المحافظات.",
                 model="fallback-model",

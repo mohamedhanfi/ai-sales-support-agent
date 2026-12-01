@@ -219,6 +219,9 @@ def generate_reply(
             "a database session is required when the request reaches the agent"
         )
 
+    # Gate mode: when the funnel already produced a catalog result for this
+    # turn, the model must relay it, not call tools or substitute its own list.
+    allow_tools = turn is None
     active_runner = runner or build_runner(active, limiter=limiter)
     knowledge = build_knowledge_context(
         request.policies,
@@ -237,7 +240,7 @@ def generate_reply(
     run = None
     for attempt in range(RETRY_ATTEMPTS):
         try:
-            run = active_runner.run(messages, session)
+            run = active_runner.run(messages, session, allow_tools=allow_tools)
             if not run.text.strip() and not run.handoff_reason:
                 raise AgentError("empty_reply", "empty reply")
             break
@@ -330,6 +333,29 @@ def generate_reply(
     if turn is None:
         language = detect_language(text) if text else language
     if not guard.ok:
+        if guard.blocked_reason == "facts_not_preserved" and turn is not None:
+            # The funnel already rendered the catalog facts; the model failed to
+            # preserve them. Relay the code-rendered text instead of handing
+            # off, but keep the block reason in the run record.
+            return GenerateReplyResult(
+                action="reply",
+                text=facts,
+                language=language,
+                blocked_reason="facts_not_preserved",
+                tool_calls=run.tool_calls,
+                model=run.model,
+                latency_ms=run.latency_ms,
+                prompt_tokens=run.prompt_tokens,
+                completion_tokens=run.completion_tokens,
+                stage=stage,
+                llm_called=True,
+                fallback_used=run.fallback_used,
+                primary_error=run.primary_error,
+                funnel_state=next_state,
+                blocks_used=composed.blocks_used,
+                auto_appended_blocks=composed.auto_appended,
+                unknown_markers=composed.unknown_markers,
+            )
         return _result_for_failure(
             language,
             next_state,
