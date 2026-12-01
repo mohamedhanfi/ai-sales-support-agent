@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     seed_owner_password: str | None = None
     seed_owner_name: str | None = None
 
+    # Phase 4. Signs the staff session cookie (itsdangerous). No default:
+    # auth is disabled with a 503 until the operator sets it.
+    session_secret: str | None = None
+
     # Phase 5 (website chat). Defaults chosen at phase start (SID 7.2).
     chat_max_message_chars: int = 2000
     chat_max_messages_per_hour: int = 30
