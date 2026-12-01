@@ -333,15 +333,22 @@ def generate_reply(
     if turn is None:
         language = detect_language(text) if text else language
     if not guard.ok:
-        if guard.blocked_reason == "facts_not_preserved" and turn is not None:
+        funnel_turn = turn is not None
+        facts_turn = funnel_turn and bool(facts)
+        price_turn = funnel_turn and bool(funnel_prices)
+        if (
+            (guard.blocked_reason == "facts_not_preserved" and facts_turn)
+            or (guard.blocked_reason == "price_not_grounded" and price_turn)
+        ):
             # The funnel already rendered the catalog facts; the model failed to
-            # preserve them. Relay the code-rendered text instead of handing
-            # off, but keep the block reason in the run record.
+            # preserve them (or quoted a price not in the data). Relay the
+            # code-rendered text instead of handing off, but keep the block
+            # reason in the run record.
             return GenerateReplyResult(
                 action="reply",
                 text=facts,
                 language=language,
-                blocked_reason="facts_not_preserved",
+                blocked_reason=guard.blocked_reason,
                 tool_calls=run.tool_calls,
                 model=run.model,
                 latency_ms=run.latency_ms,

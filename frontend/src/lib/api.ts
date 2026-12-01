@@ -216,3 +216,21 @@ export function sendHumanReply(id: number, text: string): Promise<any> {
     content: text,
   });
 }
+
+export type ChatSession = { session_token: string; conversation_id: number };
+export type ChatMessage = { id: number; sender_type: string; content: string; created_at: string };
+export type ChatPoll = { status: string; messages: ChatMessage[] };
+
+export async function createChatSession(displayName?: string): Promise<ChatSession> {
+  return postJson("/api/chat/sessions", { display_name: displayName ?? null });
+}
+
+export async function sendChatMessage(token: string, content: string): Promise<ChatMessage> {
+  return postJson(`/api/chat/sessions/${token}/messages`, { content });
+}
+
+export async function pollChatMessages(token: string, since = 0): Promise<ChatPoll> {
+  const response = await fetch(`${API_URL}/api/chat/sessions/${token}/messages?since=${since}`);
+  if (!response.ok) throw new Error(`request failed ${response.status}`);
+  return response.json();
+}

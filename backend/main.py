@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from ai.config import ai_settings
 from backend.api.auth import router as auth_router
+from backend.api.chat import router as chat_router
 from backend.api.conversations import router as conversations_router
 from backend.api.dev import router as dev_router
 from backend.api.health import router as health_router
@@ -115,8 +116,19 @@ def create_app(active_settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault(
+            "Content-Security-Policy", "frame-ancestors 'self'"
+        )
+        return response
+
     app.include_router(health_router, prefix="/api")
     app.include_router(auth_router, prefix="/api")
+    app.include_router(chat_router, prefix="/api")
     app.include_router(conversations_router, prefix="/api")
     if active.app_env == "development":
         app.include_router(dev_router, prefix="/api")
