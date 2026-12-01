@@ -102,11 +102,25 @@ The rule is `backend → ai → database`; a test enforces it.
 
 ## Data
 
+<<<<<<< HEAD
+The repository is private, so the real catalog is a committed dataset:
+
+- `Data/source/` — the approved `Main Products` workbook and the policy/FAQ JSON the importers read. This is the only dataset the database is built from.
+- `Data/clean/` — the importer's cleaned catalog (`products_clean.json`) and cleaning report.
+- `Data/private/` — raw exports, store identifiers, and DB backups (gitignored).
+- `Data/work/` — local reports and diagnostics (gitignored).
+- `Data/archive/` — superseded exports kept locally (gitignored).
+
+No synthetic, sample, or demo product data is ever loaded into the database; unit tests use small in-memory fixtures only. The store's real brands and product URLs are kept in the catalog (SID Open Item 6); only the app's own name, logo, and page titles avoid the store identity.
+
+Rebuild the catalog and knowledge base from source, then scan the tracked files:
+=======
 - The catalog source lives in `Data/source/`, cleaned outputs in `Data/clean/`. This repository is **private**, and these files are tracked on purpose.
 - `Data/private/`, `Data/work/`, `.env`, and the local database are ignored.
 - Customer messages are sent to your LLM provider. Free tiers may log prompts, so do not use real customer data when testing on a free tier.
 
 ## Testing
+>>>>>>> 80fac12c7519d7f0d1ef75134ef97ef5e2f069a6
 
 ```bash
 pytest                                   # unit and integration tests (no real LLM calls)

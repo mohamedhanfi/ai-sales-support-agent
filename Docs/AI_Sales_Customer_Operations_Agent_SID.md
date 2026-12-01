@@ -39,7 +39,7 @@ The goal is a strong working **demo** that proves the idea, not a full SaaS. The
 - Sector: e-commerce, small and medium stores. Region: Egypt and the Gulf.
 - Languages: the AI understands Arabic (Egyptian and Gulf dialects, plus Arabizi) and English.
 - Demo store type: supplements.
-- The dataset is the real store catalog: the approved `Main Products` workbook under `Data/private/source/`, kept on disk and out of Git because this repository is private. The database is built only from that workbook; no synthetic, sample, or demo products are ever loaded. The app's own name, logo, and page titles avoid the store identity, while real brands and product URLs are kept in the catalog (Open Item 6).
+- The dataset is the real store catalog: the approved `Main Products` workbook and the policy/FAQ JSON under `Data/source/`, tracked because this repository is private. The database is built only from those files; no synthetic, sample, or demo products are ever loaded. The importer writes the cleaned catalog and report to `Data/clean/`. The app's own name, logo, and page titles avoid the store identity, while real brands and product URLs are kept in the catalog (Open Item 6).
 
 ### 1.3 MVP Scope
 
@@ -417,18 +417,18 @@ Business hours are not stored in the DB; they come from `BUSINESS_HOURS_TEXT` in
 
 ### 6.3 Ingestion
 
-**Products** (`scripts/import_products` / `scripts/seed_data`, from `Data/private/source/`):
+**Products** (`scripts/import_products` / `scripts/seed_data`, from `Data/source/`):
 
-- The approved source is the `Main Products` sheet of the real workbook (`Data/private/source/main_products.xlsx`). Other product files in the folder are never imported. A source guard fails the import when the sheet or a required column is missing, when a product ID repeats, when a URL is invalid, or when a sample/offer row appears.
+- The approved source is the `Main Products` sheet of the real workbook (`Data/source/main_products.xlsx`). Other product files in the folder are never imported. A source guard fails the import when the sheet or a required column is missing, when a product ID repeats, when a URL is invalid, or when a sample/offer row appears.
 - One source row is one variant. Rows with the same normalized name and `brand_key` become one product; each row keeps its own price, size, flavor, SKU, and `product_url` on its variant. The current workbook has 229 rows → 197 products / 229 variants / 10 categories / 37 brands.
 - Whole-cell placeholders (`غير متوفر`, `غير متاح`, `غير محدد`, `غير مصنف`, `لا يوجد`, `لا ينطبق`, `غير معروف`, `n/a`, `none`, `null`) become `NULL`. Nothing is guessed.
 - `product_url` must be a valid http(s) URL when present; Arabic path segments are kept as-is.
 - A price range in one row (`125 - 140`) is **not** split: the variant price stays `NULL` and the row is reported as a warning. There are no `price_min` / `price_max` columns. One such row exists in the current workbook (row 119).
 - Upsert by `external_variant_key`; `seed_data` rebuilds the catalog by default.
-- The import reconciles row counts, per-category counts, and per-brand counts against the workbook's `ملخص` and `Brands` sheets, and writes `Data/private/clean/products_clean.json` plus `Data/private/clean/cleaning_report.md`. Both are gitignored because they contain the real catalog.
+- The import reconciles row counts, per-category counts, and per-brand counts against the workbook's `ملخص` and `Brands` sheets, and writes `Data/clean/products_clean.json` plus `Data/clean/cleaning_report.md`. Both are tracked because the repository is private.
 - Missing fields stay `NULL`; a row-level validation report is always produced.
 
-**Policies and FAQs** (`scripts/import_knowledge`): upsert `Data/private/source/policies.json` and `Data/private/source/faqs.json` into the DB tables and enforce the context size cap.
+**Policies and FAQs** (`scripts/import_knowledge`): upsert `Data/source/policies.json` and `Data/source/faqs.json` into the DB tables and enforce the context size cap.
 
 **Anonymization:** not part of the pipeline. The repository is private and the real catalog is the dataset; the app's own name, logo, and page titles avoid the store identity (Open Item 6). There is no masking step and no anonymizer utility.
 
@@ -596,7 +596,9 @@ ai-sales-support-agent/
 │   └── dashboard-prototype.html   # visual reference for the dashboard
 │
 ├── Data/
-│   ├── private/               # real workbook, policy/FAQ JSON, cleaning report, DB backups (gitignored)
+│   ├── source/                # approved workbook + policy/FAQ JSON (tracked; private repository)
+│   ├── clean/                 # importer output + cleaning report (tracked)
+│   ├── private/               # raw exports, identifiers, DB backups (gitignored)
 │   ├── work/                  # local reports, diagnostics (gitignored)
 │   └── archive/               # superseded exports (gitignored)
 │
@@ -752,11 +754,11 @@ Values marked with a phase are decided when that phase starts. Do not invent the
 
 ### 12.6 Data and Git Safety
 
-- The repository is **private**, so the real catalog stays on disk as the dataset, but it is **not** tracked: the workbook, the policy/FAQ JSON, the cleaning report, and DB backups live in `Data/private/` (gitignored). Nothing from the real catalog is committed.
-- Local working folders stay out of Git: `Data/private/`, `Data/work/`, and `Data/archive/`.
-- No synthetic, sample, or demo product dataset may be loaded into the database, and no non-test script may read one. Tests use in-memory fixtures only; there is no committed workbook to import in CI.
-- `.gitignore` must block at least: `.env`, `.env.local`, `Data/private/`, `Data/work/`, `Data/archive/`, `database/storage/`, `ai/evals/results/`, `.venv/`, `__pycache__/`, `node_modules/`, `.next/`. It must not block source code, templates, or the evaluation set.
-- Before every commit, run `git status` and `python -m backend.scripts.scan_secrets`; the scan must report zero findings, and `git status` must show nothing from `Data/private/`, `Data/work/`, `Data/archive/`, `database/storage/`, or any `.env` file.
+- The repository is **private**, so the real catalog is a committed dataset: the approved workbook and policy/FAQ JSON live in `Data/source/`, and the importer's cleaned catalog and report live in `Data/clean/`. No tracked file under `Data/` may live outside those two folders.
+- Local working data stays out of Git: `Data/private/` (raw exports, identifiers, DB backups), `Data/work/`, and `Data/archive/`.
+- No synthetic, sample, or demo product dataset may be loaded into the database, and no non-test script may read one. Tests use in-memory fixtures only; the real-source integration test reads `Data/source/` and skips cleanly when it is absent.
+- `.gitignore` must block at least: `.env`, `.env.local`, `Data/private/`, `Data/work/`, `Data/archive/`, `database/storage/`, `ai/evals/results/`, `.venv/`, `__pycache__/`, `node_modules/`, `.next/`. It must not block `Data/source/`, `Data/clean/`, source code, templates, or the evaluation set.
+- Before every commit, run `git status` and `python -m backend.scripts.scan_secrets`; the scan must report zero findings, and `git status` must show nothing from `Data/private/`, `Data/work/`, `Data/archive/`, `database/storage/`, or any `.env` file. The secrets scan runs over the tracked files, including `Data/source/` and `Data/clean/`.
 - If a secret or `.env` file was already committed: remove it from tracking, rotate the credential, and treat a pushed secret as leaked (rewrite history or recreate the repository).
 - Real brand names and product URLs may appear in tracked **code, tests, and the evaluation set** (they are data, not branding), and in the local catalog and playground output. The store identity is excluded only from the app's own name, logo, and page titles.
 
@@ -778,7 +780,7 @@ Values marked with a phase are decided when that phase starts. Do not invent the
 
 - SQLite models, Alembic migrations, WAL/pragmas.
 - Inspect data files; fix column mapping; **variants gate** (Section 6.1).
-- Product importer with source guard, validation report, placeholder cleaning, and `product_url` validation; `seed_data` runs the product and knowledge imports from `Data/private/source/`.
+- Product importer with source guard, validation report, placeholder cleaning, and `product_url` validation; `seed_data` runs the product and knowledge imports from `Data/source/`.
 - Normalization utilities, synonyms file, SQL product search with ranking.
 - Seed script for the owner account; no synthetic product dataset.
 

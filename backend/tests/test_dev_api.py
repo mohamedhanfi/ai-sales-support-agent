@@ -99,6 +99,12 @@ def test_funnel_facts_are_rewritten_by_the_agent(
             seen["system"] = messages[0]["content"]
             return AgentRun(text=f"أهلاً!\n{turn.reply}")
 
+    # The clean-clone run has no .env, so provide the history setting the
+    # request validator needs instead of relying on a local file.
+    monkeypatch.setattr(
+        "ai.service.ai_settings",
+        AISettings(_env_file=None, history_message_limit=10),
+    )
     monkeypatch.setattr(
         "ai.service.build_runner", lambda *args, **kwargs: FakeRunner()
     )

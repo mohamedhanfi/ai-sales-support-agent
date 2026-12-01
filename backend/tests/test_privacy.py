@@ -1,11 +1,12 @@
 """Privacy and secrets policy checks (SID 12.6).
 
-The repository is private, but the real catalog and store identity live only in
-the untracked ``Data/private/`` folder. What remains is a secrets policy:
+The repository is private, so the approved catalog source and importer output
+are tracked under ``Data/source/`` and ``Data/clean/``. Everything else stays
+local:
 
 * no ``.env`` file, database, or local working folder is tracked;
-* ``Data/private/``, ``Data/work/`` and the legacy ``Data/source/`` /
-  ``Data/clean/`` paths stay ignored;
+* ``Data/private/``, ``Data/work/`` and ``Data/archive/`` stay ignored;
+* no tracked file under ``Data/`` lives outside ``source/`` or ``clean/``;
 * ``backend.scripts.scan_secrets`` finds no credentials in tracked files.
 """
 
@@ -53,9 +54,15 @@ def _is_ignored(path: str) -> bool:
     return result.returncode == 0
 
 
-def test_real_data_paths_are_ignored() -> None:
-    assert _is_ignored("Data/source/products.json")
-    assert _is_ignored("Data/clean/products_clean.json")
+def test_approved_data_paths_are_tracked_not_ignored() -> None:
+    assert not _is_ignored("Data/source/main_products.xlsx")
+    assert not _is_ignored("Data/source/policies.json")
+    assert not _is_ignored("Data/source/faqs.json")
+    assert not _is_ignored("Data/clean/products_clean.json")
+    assert not _is_ignored("Data/clean/cleaning_report.md")
+
+
+def test_local_data_paths_are_ignored() -> None:
     assert _is_ignored("Data/private/anything.json")
     assert _is_ignored("Data/work/anything.json")
     assert _is_ignored("Data/archive/anything.json")
@@ -65,6 +72,17 @@ def test_no_private_or_work_files_are_tracked() -> None:
     assert _tracked("Data/private") == []
     assert _tracked("Data/work") == []
     assert _tracked("Data/archive") == []
+
+
+def test_tracked_data_files_live_only_under_source_or_clean() -> None:
+    outside = [
+        path
+        for path in _tracked("Data")
+        if not (
+            path.startswith("Data/source/") or path.startswith("Data/clean/")
+        )
+    ]
+    assert outside == []
 
 
 def test_no_database_files_are_tracked() -> None:

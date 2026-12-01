@@ -14,7 +14,11 @@ from sqlalchemy import Numeric, String, and_, bindparam, cast, func, select, tex
 from sqlalchemy.orm import Session, selectinload
 
 from database.models import Product, ProductVariant
-from database.search.catalog_config import load_categories
+from database.search.catalog_config import (
+    contains_term,
+    load_categories,
+    load_subtype_rules,
+)
 from database.search.query import parse_query
 
 NAME_WEIGHT = 3
@@ -248,6 +252,27 @@ def _term_keys(
     return keys
 
 
+def query_subtype_hint(query: str) -> str | None:
+    """Return the subtype a query word implies, if any.
+
+    ``واي`` is a subtype of protein, not another word for the whole category:
+    a customer asking for whey must not receive beef or casein products. The
+    keywords come from ``subtype_rules.yaml`` so the importer and the search
+    layer agree on what a subtype means. Only the whey rule is used; other
+    subtype words stay ordinary search terms.
+    """
+
+    group = load_subtype_rules().groups.get("whey_protein")
+    if group is None:
+        return None
+    for rule in group.rules:
+        if rule.tag != "whey":
+            continue
+        if any(contains_term(query, keyword) for keyword in rule.keywords):
+            return "whey"
+    return None
+
+
 def _search_sql(
     query: str,
     *,
@@ -262,6 +287,8 @@ def _search_sql(
     usable concepts after stopword and phrase handling.
     """
 
+    if subtype is None:
+        subtype = query_subtype_hint(query)
     terms = parse_query(query)
     if not terms:
         return None
@@ -869,6 +896,7 @@ __all__ = [
     "list_categories",
     "list_products",
     "parse_budget",
+    "query_subtype_hint",
     "search_products",
     "search_products_page",
     "word_like_pattern",

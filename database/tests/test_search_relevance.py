@@ -4,7 +4,11 @@ import pytest
 from sqlalchemy.orm import Session
 
 from database.models import Product, ProductVariant
-from database.search.catalog_config import brand_search_text, load_brand_aliases
+from database.search.catalog_config import (
+    brand_search_text,
+    load_brand_aliases,
+    load_subtype_rules,
+)
 from database.search.normalize import normalize
 from database.search.products import (
     search_products,
@@ -45,6 +49,7 @@ def add_product(
     price: str | None = "100",
 ) -> Product:
     brand, brand_en = BRANDS[brand_key]
+    subtypes, _used_default = load_subtype_rules().derive(category_key, name)
     product = Product(
         external_product_key=f"{brand_key}:{normalize(name)}",
         name=name,
@@ -58,7 +63,7 @@ def add_product(
         category_key=category_key,
         category_ar=None,
         category_norm=CATEGORY_NORM[category_key],
-        subtypes=[],
+        subtypes=subtypes,
         is_active=True,
         variants=[
             ProductVariant(
@@ -329,6 +334,39 @@ def test_like_wildcards_are_escaped_in_word_patterns() -> None:
     assert word_like_pattern("100%") == "% 100\\%%"
     assert word_like_pattern("a_b") == "% a\\_b %"
     assert word_like_pattern("a\\b") == "% a\\\\b %"
+
+
+def test_whey_queries_exclude_beef_and_casein(
+    session: Session, catalog: dict[str, Product]
+) -> None:
+    casein = add_product(session, "بروتين كازين", brand_key="muscle_add")
+    whey_ids = {
+        catalog["isolate"].id,
+        catalog["whey"].id,
+        catalog["whey_isolate"].id,
+        catalog["muscle_add_isolate"].id,
+        catalog["muscle_add_whey"].id,
+        catalog["muscle_add_hydro"].id,
+        catalog["red_rex_protein"].id,
+    }
+    excluded = {
+        catalog["beef_isolate"].id,
+        catalog["beef_protein"].id,
+        casein.id,
+    }
+
+    for query in ("واي", "واي بروتين", "whey protein", "بروتين واي"):
+        page = search_products_page(session, query, limit=15)
+        ids = _ids(page.items)
+        assert page.total == len(whey_ids), query
+        assert ids == whey_ids, query
+        assert ids.isdisjoint(excluded), query
+        assert all("whey" in item.subtypes for item in page.items), query
+
+    # "بروتين" is the whole category: beef and casein are legitimate answers.
+    all_protein = search_products_page(session, "بروتين", limit=15)
+    assert all_protein.total >= len(whey_ids) + len(excluded)
+    assert excluded <= _ids(all_protein.items)
 
 
 def test_twenty_query_regression(

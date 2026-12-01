@@ -1,11 +1,12 @@
 """Import policies and FAQs into the database (SID 5.5 / 6.3).
 
-The importer reads the private structured files in ``Data/private/source`` and
-upserts them. Placeholder values are nulled, whitespace is normalized, and the
+The importer reads the approved structured files in ``Data/source`` and upserts
+them. Placeholder values are nulled, whitespace is normalized, and the
 context-size cap is enforced. It refuses to run when
 ``KNOWLEDGE_CONTEXT_MAX_CHARS`` is missing and refuses to write when the active
-knowledge block is larger than that cap. The real store identity stays inside
-the untracked ``Data/private`` folder.
+knowledge block is larger than that cap. The repository is private, so the
+approved source files are tracked; raw exports and backups stay untracked under
+``Data/private``.
 """
 
 from __future__ import annotations

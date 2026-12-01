@@ -5,7 +5,10 @@
 - Products: **197**
 - Variants: **229**
 - Categories: **10**
+<<<<<<< HEAD
 - Store-identity masking: **off**
+=======
+>>>>>>> 60b44864bd015d5fd76138d058efbc119eb605e6
 
 ## Grouping
 

@@ -1001,9 +1001,9 @@ def import_products(
             records,
             metadata,
             json_path=clean_json_path
-            or "Data/private/clean/products_clean.json",
+            or "Data/clean/products_clean.json",
             report_path=cleaning_report_path
-            or "Data/private/clean/cleaning_report.md",
+            or "Data/clean/cleaning_report.md",
         )
 
     if replace and not dry_run:

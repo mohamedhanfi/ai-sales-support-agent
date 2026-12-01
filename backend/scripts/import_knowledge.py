@@ -4,8 +4,8 @@ Usage (from the repository root)::
 
     python -m backend.scripts.import_knowledge [--dry-run]
 
-The default source is ``Data/private/source/policies.json`` and
-``Data/private/source/faqs.json``. ``KNOWLEDGE_CONTEXT_MAX_CHARS`` must be set in the
+The default source is ``Data/source/policies.json`` and
+``Data/source/faqs.json``. ``KNOWLEDGE_CONTEXT_MAX_CHARS`` must be set in the
 environment or ``.env``; the script fails loudly when it is missing or when the
 knowledge block is too large.
 """
@@ -24,8 +24,8 @@ from backend.ingestion.knowledge_importer import (
 )
 from database.session import session_scope
 
-DEFAULT_POLICIES = Path("Data/private/source/policies.json")
-DEFAULT_FAQS = Path("Data/private/source/faqs.json")
+DEFAULT_POLICIES = Path("Data/source/policies.json")
+DEFAULT_FAQS = Path("Data/source/faqs.json")
 DEFAULT_REPORT_DIR = Path("Data/work/reports")
 
 

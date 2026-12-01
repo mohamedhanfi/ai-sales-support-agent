@@ -7,7 +7,12 @@ Usage (from the repository root)::
 
 By default the script rebuilds the catalog: it removes existing products and
 variants, imports the approved ``Main Products`` workbook, refreshes the clean
+<<<<<<< HEAD
 catalog files, and imports the policies and FAQs from ``Data/source/``.
+=======
+catalog files under ``Data/clean/``, and imports the policies and FAQs from
+``Data/source/``.
+>>>>>>> 60b44864bd015d5fd76138d058efbc119eb605e6
 """
 
 from __future__ import annotations
@@ -31,8 +36,13 @@ from database.session import session_scope
 DEFAULT_SOURCE = Path("Data/source/main_products.xlsx")
 DEFAULT_POLICIES = Path("Data/source/policies.json")
 DEFAULT_FAQS = Path("Data/source/faqs.json")
+<<<<<<< HEAD
 DEFAULT_CLEAN_JSON = Path("Data/private/clean/products_clean.json")
 DEFAULT_CLEANING_REPORT = Path("Data/private/clean/cleaning_report.md")
+=======
+DEFAULT_CLEAN_JSON = Path("Data/clean/products_clean.json")
+DEFAULT_CLEANING_REPORT = Path("Data/clean/cleaning_report.md")
+>>>>>>> 60b44864bd015d5fd76138d058efbc119eb605e6
 DEFAULT_REPORT_DIR = Path("Data/work/reports")
 
 
