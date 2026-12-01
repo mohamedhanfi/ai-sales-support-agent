@@ -18,7 +18,7 @@ import httpx
 from ai.agent import AIConfigurationError
 from ai.config import AISettings, fallback_configured
 
-PROVIDERS = frozenset({"openrouter", "gemini"})
+PROVIDERS = frozenset({"openrouter", "gemini", "sovereigneg"})
 DEFAULT_PROBE_TIMEOUT_SECONDS = 20.0
 TEXT_PROMPT = "Reply with exactly: OK"
 TOOL_PROMPT = "Call the ping tool with value pong."
@@ -102,12 +102,17 @@ def _credentials(
 ) -> tuple[str | None, str | None]:
     if provider == "gemini":
         return settings.gemini_api_key, settings.gemini_base_url
+    if provider == "sovereigneg":
+        base = settings.sovereigneg_base_url or "https://backend.sovereigneg.com/v1"
+        return settings.sovereigneg_api_key, base
     return settings.openrouter_api_key, settings.openrouter_base_url
 
 
 def _primary_model(settings: AISettings, provider: str) -> str | None:
     if provider == "gemini":
         return settings.gemini_model
+    if provider == "sovereigneg":
+        return settings.sovereigneg_model
     return settings.openrouter_model
 
 
@@ -117,11 +122,16 @@ def resolve_primary(settings: AISettings) -> ProviderTarget:
     provider = (settings.ai_provider or "openrouter").strip().lower()
     if provider not in PROVIDERS:
         raise AIConfigurationError(
-            "AI_PROVIDER must be 'openrouter' or 'gemini'"
+            "AI_PROVIDER must be 'openrouter', 'sovereigneg', or 'gemini'"
         )
     model = _primary_model(settings, provider)
     api_key, base_url = _credentials(settings, provider)
-    prefix = "GEMINI" if provider == "gemini" else "OPENROUTER"
+    if provider == "gemini":
+        prefix = "GEMINI"
+    elif provider == "sovereigneg":
+        prefix = "SOVEREIGNEG"
+    else:
+        prefix = "OPENROUTER"
     missing = [
         name
         for name, value in (
@@ -152,11 +162,16 @@ def resolve_fallback(settings: AISettings) -> ProviderTarget | None:
     provider = str(settings.llm_fallback_provider).strip().lower()
     if provider not in PROVIDERS:
         raise AIConfigurationError(
-            "LLM_FALLBACK_PROVIDER must be 'openrouter' or 'gemini'"
+            "LLM_FALLBACK_PROVIDER must be 'openrouter', 'sovereigneg', or 'gemini'"
         )
     model = str(settings.llm_fallback_model)
     api_key, base_url = _credentials(settings, provider)
-    prefix = "GEMINI" if provider == "gemini" else "OPENROUTER"
+    if provider == "gemini":
+        prefix = "GEMINI"
+    elif provider == "sovereigneg":
+        prefix = "SOVEREIGNEG"
+    else:
+        prefix = "OPENROUTER"
     missing = [
         name
         for name, value in (

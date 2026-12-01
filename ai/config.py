@@ -22,7 +22,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 class AISettings(BaseSettings):
     """Phase 3 AI settings.
 
-    ``ai_provider`` selects which provider to use: ``openrouter`` or ``gemini``.
+    ``ai_provider`` selects which provider to use: ``openrouter``,
+    ``sovereigneg`` (OpenAI-compatible, Egypt-hosted) or ``gemini``.
     Only the selected provider's credentials are required.
     """
 
@@ -42,6 +43,11 @@ class AISettings(BaseSettings):
     openrouter_api_key: str | None = None
     openrouter_base_url: str | None = None
     openrouter_model: str | None = None
+
+    # --- SovereignEG (OpenAI-compatible; default base URL below) ---
+    sovereigneg_api_key: str | None = None
+    sovereigneg_base_url: str | None = "https://backend.sovereigneg.com/v1"
+    sovereigneg_model: str | None = None
 
     # --- Google Gemini ---
     gemini_api_key: str | None = None

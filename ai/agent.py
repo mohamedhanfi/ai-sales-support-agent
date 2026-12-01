@@ -1044,6 +1044,12 @@ def _provider_missing(
             ("GEMINI_BASE_URL", active.gemini_base_url),
             ("GEMINI_MODEL", model),
         )
+    elif provider == "sovereigneg":
+        values = (
+            ("SOVEREIGNEG_API_KEY", active.sovereigneg_api_key),
+            ("SOVEREIGNEG_BASE_URL", active.sovereigneg_base_url),
+            ("SOVEREIGNEG_MODEL", model),
+        )
     else:
         values = (
             ("OPENROUTER_API_KEY", active.openrouter_api_key),
@@ -1080,6 +1086,16 @@ def _build_provider_runner(
             max_tool_rounds=max_tool_rounds,
             limiter=limiter,
         )
+    if provider == "sovereigneg":
+        base_url = active.sovereigneg_base_url or "https://backend.sovereigneg.com/v1"
+        return OpenRouterRunner(
+            api_key=str(active.sovereigneg_api_key),
+            base_url=str(base_url),
+            model=model,
+            timeout_seconds=timeout_seconds,
+            max_tool_rounds=max_tool_rounds,
+            limiter=limiter,
+        )
     return OpenRouterRunner(
         api_key=str(active.openrouter_api_key),
         base_url=str(active.openrouter_base_url),
@@ -1100,14 +1116,17 @@ def build_runner(
     active = settings or ai_settings
     provider = (active.ai_provider or "openrouter").strip().lower()
 
-    if provider not in {"openrouter", "gemini"}:
+    if provider not in {"openrouter", "gemini", "sovereigneg"}:
         raise AIConfigurationError(
-            "AI_PROVIDER must be 'openrouter' or 'gemini'"
+            "AI_PROVIDER must be 'openrouter', 'sovereigneg', or 'gemini'"
         )
 
-    primary_model = (
-        active.gemini_model if provider == "gemini" else active.openrouter_model
-    )
+    if provider == "gemini":
+        primary_model = active.gemini_model
+    elif provider == "sovereigneg":
+        primary_model = active.sovereigneg_model
+    else:
+        primary_model = active.openrouter_model
     missing = _provider_missing(active, provider, model=primary_model)
     missing.extend(_shared_missing(active))
     if missing:
@@ -1132,9 +1151,9 @@ def build_runner(
         return primary
 
     fallback_provider = str(active.llm_fallback_provider).strip().lower()
-    if fallback_provider not in {"openrouter", "gemini"}:
+    if fallback_provider not in {"openrouter", "gemini", "sovereigneg"}:
         raise AIConfigurationError(
-            "LLM_FALLBACK_PROVIDER must be 'openrouter' or 'gemini'"
+            "LLM_FALLBACK_PROVIDER must be 'openrouter', 'sovereigneg', or 'gemini'"
         )
     fallback_model = str(active.llm_fallback_model)
     fallback_missing = _provider_missing(
