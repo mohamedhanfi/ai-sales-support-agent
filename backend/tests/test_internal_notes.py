@@ -24,10 +24,11 @@ from backend.api.auth import get_current_user
 from backend.api.auth import router as auth_router
 from backend.api.chat import router as chat_router
 from backend.api.conversations import router as conversations_router
-from database.models import Base, User
+from database.models import Base, Conversation, Customer, Message, User
 from database.session import create_db_engine, get_session_factory
 
 NOTE_TEXT = "ملاحظة داخلية: العميل اتصل وطلب تأجيل."
+SEEDED_CONVERSATION_VALUE = "notes-test-conversation-key"
 
 
 @pytest.fixture()
@@ -43,9 +44,31 @@ def flow(tmp_path) -> Iterator[dict[str, Any]]:
             password_hash="x",
             role="owner",
         )
-        session.add(user)
+        customer = Customer(display_name="Guest")
+        session.add_all([user, customer])
+        session.flush()
+
+        # Seed the website conversation directly instead of POSTing
+        # /chat/sessions: the per-IP session limiter is process-global and
+        # shared with other tests in the full-suite run.
+        conversation = Conversation(
+            customer_id=customer.id,
+            channel="website",
+            public_token=SEEDED_CONVERSATION_VALUE,
+            status="AI_HANDLING",
+        )
+        session.add(conversation)
+        session.flush()
+        session.add(
+            Message(
+                conversation_id=conversation.id,
+                sender_type="customer",
+                content="عايز أعرف الشحن",
+            )
+        )
         session.commit()
         user_id = user.id
+        conversation_id = conversation.id
 
     def override_session() -> Iterator[Session]:
         with factory() as session:
@@ -65,22 +88,15 @@ def flow(tmp_path) -> Iterator[dict[str, Any]]:
     app.dependency_overrides[get_current_user] = override_user
 
     with TestClient(app) as client:
-        yield {"client": client, "factory": factory, "user_id": user_id}
+        yield {
+            "client": client,
+            "factory": factory,
+            "user_id": user_id,
+            "token": SEEDED_CONVERSATION_VALUE,
+            "conversation_id": conversation_id,
+        }
 
     engine.dispose()
-
-
-def _start_conversation(client: TestClient) -> tuple[str, int]:
-    created = client.post("/api/chat/sessions", json={"display_name": "Guest"})
-    assert created.status_code == 201
-    body = created.json()
-    sent = client.post(
-        "/api/chat/messages",
-        json={"content": "عايز أعرف الشحن"},
-        headers={"X-Chat-Token": body["session_token"]},
-    )
-    assert sent.status_code == 201
-    return body["session_token"], body["conversation_id"]
 
 
 def _poll(client: TestClient, token: str) -> list[dict[str, Any]]:
@@ -93,7 +109,7 @@ def _poll(client: TestClient, token: str) -> list[dict[str, Any]]:
 
 def test_internal_note_reaches_staff_but_not_the_widget(flow: dict[str, Any]) -> None:
     client: TestClient = flow["client"]
-    token, conversation_id = _start_conversation(client)
+    token, conversation_id = flow["token"], flow["conversation_id"]
 
     note = client.post(
         f"/api/conversations/{conversation_id}/internal-notes",
@@ -123,7 +139,7 @@ def test_internal_note_reaches_staff_but_not_the_widget(flow: dict[str, Any]) ->
 
 def test_internal_note_rejects_blank_content(flow: dict[str, Any]) -> None:
     client: TestClient = flow["client"]
-    _token, conversation_id = _start_conversation(client)
+    conversation_id = flow["conversation_id"]
 
     response = client.post(
         f"/api/conversations/{conversation_id}/internal-notes",
@@ -134,7 +150,7 @@ def test_internal_note_rejects_blank_content(flow: dict[str, Any]) -> None:
 
 def test_generic_create_cannot_mint_internal_messages(flow: dict[str, Any]) -> None:
     client: TestClient = flow["client"]
-    token, conversation_id = _start_conversation(client)
+    token, conversation_id = flow["token"], flow["conversation_id"]
 
     created = client.post(
         f"/api/conversations/{conversation_id}/messages",

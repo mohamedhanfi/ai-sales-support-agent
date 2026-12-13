@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from ai.config import ai_settings
+from backend.api.analytics import router as analytics_router
 from backend.api.auth import router as auth_router
 from backend.api.chat import router as chat_router
 from backend.api.conversations import router as conversations_router
@@ -226,6 +227,7 @@ def create_app(active_settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health_router, prefix="/api")
     app.include_router(auth_router, prefix="/api")
+    app.include_router(analytics_router, prefix="/api")
     app.include_router(chat_router, prefix="/api")
     app.include_router(conversations_router, prefix="/api")
     app.include_router(telegram_router, prefix="/api")

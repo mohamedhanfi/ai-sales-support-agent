@@ -244,6 +244,54 @@ export function createInternalNote(
   });
 }
 
+export type AnalyticsSummary = {
+  range_days: number;
+  conversations_total: number;
+  by_status: Record<string, number>;
+  needs_attention_now: number;
+  urgent_waiting: number;
+  resolved_in_range: number;
+  handoffs_by_reason: { reason: string; count: number }[];
+  messages_by_sender: Record<string, number>;
+  ai_runs_total: number;
+  blocked_total: number;
+  avg_ai_latency_ms: number | null;
+};
+
+export type BlockedReply = {
+  id: number;
+  conversation_id: number;
+  customer_name: string | null;
+  status: string;
+  blocked_reason: string | null;
+  stage: string | null;
+  trigger_preview: string | null;
+  created_at: string;
+};
+
+export type KnowledgeGap = {
+  reason: string;
+  count: number;
+  examples: string[];
+};
+
+export function getAnalyticsSummary(rangeDays: number): Promise<AnalyticsSummary> {
+  return getJson<AnalyticsSummary>(`/api/analytics/summary?range_days=${rangeDays}`);
+}
+
+export function listBlockedReplies(
+  rangeDays: number,
+  limit = 30,
+): Promise<BlockedReply[]> {
+  return getJson<BlockedReply[]>(
+    `/api/analytics/blocked-replies?range_days=${rangeDays}&limit=${limit}`,
+  );
+}
+
+export function listKnowledgeGaps(rangeDays: number): Promise<KnowledgeGap[]> {
+  return getJson<KnowledgeGap[]>(`/api/analytics/knowledge-gaps?range_days=${rangeDays}`);
+}
+
 export type ChatSession = { session_token: string; conversation_id: number };
 export type ChatMessage = {
   id: number;

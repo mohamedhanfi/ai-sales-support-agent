@@ -5,12 +5,15 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { HandoffToast } from "@/components/HandoffToast";
-import { BellIcon, BellOffIcon, InboxIcon } from "@/components/icons";
+import { BellIcon, BellOffIcon, ChartIcon, InboxIcon } from "@/components/icons";
 import { logout } from "@/lib/api";
 import { playHandoffBeep } from "@/lib/alert-sound";
 import { useAttention } from "@/lib/attention-context";
 
-const navigation = [{ href: "/inbox", label: "المحادثات", icon: InboxIcon }];
+const navigation = [
+  { href: "/inbox", label: "المحادثات", icon: InboxIcon },
+  { href: "/analytics", label: "التحليلات", icon: ChartIcon },
+];
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -81,7 +84,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`);
 
-  const pageLabel = "صندوق الوارد";
+  const pageLabel = pathname.startsWith("/analytics")
+    ? "التحليلات"
+    : "صندوق الوارد";
 
   useEffect(() => {
     document.title =
