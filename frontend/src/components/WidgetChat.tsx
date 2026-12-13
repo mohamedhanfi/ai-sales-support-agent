@@ -295,7 +295,7 @@ export function WidgetChat() {
                 قولي بتدور على إيه، وأنا أرشحلك الأنسب.
               </p>
               <div className="mt-3 flex flex-wrap justify-center gap-1.5">
-                {["عايز أضخم", "وريني الواي بروتين"].map((chip) => (
+                {["عايز أضخم", "عايز أخس", "عايز واي بروتين", "عايز كرياتين", "إيه سياسة الشحن؟"].map((chip) => (
                   <button
                     key={chip}
                     type="button"
