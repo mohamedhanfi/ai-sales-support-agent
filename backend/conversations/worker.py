@@ -10,9 +10,14 @@ The worker is the only place that turns an AI result into stored state:
 6. otherwise save the AI message, the funnel state, write ``ai_runs`` (with
    ``stage`` and ``llm_called``), apply handoff, and mark the jobs completed.
 
-The channel send step is Phase 5/6. Website replies are ``sent`` as soon as
-they are saved (the widget polls the database); WhatsApp replies stay
-``queued`` until the adapter sends them.
+Telegram, WhatsApp and the website share the same handoff rule (SID 4.3): a
+handoff moves the conversation to ``NEEDS_ATTENTION`` so staff can take it from
+the Inbox, and the reply is delivered back on the original channel.
+
+The channel send step is Phase 5/6. Website replies are ``sent`` as soon as they
+are saved (the widget polls the database); Telegram replies are delivered right
+after commit and become ``failed`` with a staff alert when the send API fails;
+WhatsApp replies stay ``queued`` until the adapter sends them.
 """
 
 from __future__ import annotations
@@ -37,13 +42,24 @@ from ai.contract import (
     Message as AIMessage,
 )
 from ai.service import generate_reply
-from backend.conversations.delivery import stored_message_status
+from backend.conversations.delivery import (
+    TELEGRAM_CHANNEL,
+    register_delivery_failure,
+    stored_message_status,
+)
 from backend.conversations.handoff import build_handoff_event
-from backend.conversations.jobs import JobBatch, take_next_job
+from backend.conversations.jobs import (
+    JobBatch,
+    mark_jobs_completed,
+    mark_jobs_failed,
+    take_next_job,
+)
 from database.models import AiJob, AiRun, Conversation, Faq, Message, StorePolicy
 from database.models.base import utcnow
 
 Generate = Callable[..., GenerateReplyResult]
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -72,10 +88,16 @@ def _history(
     conversation_id: int,
     *,
     limit: int,
+    through_message_id: int,
 ) -> list[AIMessage]:
+    # Cut at the trigger message: newer staff/system rows would otherwise end
+    # the history with an assistant turn, which Gemini rejects with HTTP 400.
     rows = session.execute(
         select(Message)
-        .where(Message.conversation_id == conversation_id)
+        .where(
+            Message.conversation_id == conversation_id,
+            Message.id <= through_message_id,
+        )
         .order_by(Message.created_at.desc(), Message.id.desc())
         .limit(limit)
     ).scalars().all()
@@ -190,8 +212,14 @@ def process_batch(
         raise RuntimeError(f"conversation {batch.conversation_id} not found")
 
     policies, faqs = load_knowledge(session)
+    trigger_id = batch.message_ids[-1] if batch.message_ids else batch.jobs[0].message_id
     request = GenerateReplyRequest(
-        messages=_history(session, conversation.id, limit=limit),
+        messages=_history(
+            session,
+            conversation.id,
+            limit=limit,
+            through_message_id=trigger_id,
+        ),
         policies=policies,
         faqs=faqs,
         channel=conversation.channel,
@@ -211,7 +239,6 @@ def process_batch(
     if current is None:
         raise RuntimeError(f"conversation {batch.conversation_id} disappeared")
 
-    trigger_id = batch.message_ids[-1] if batch.message_ids else batch.jobs[0].message_id
     now = utcnow()
 
     if current.status != "AI_HANDLING":
@@ -222,9 +249,7 @@ def process_batch(
             result=result,
             status="discarded",
         )
-        for job in batch.jobs:
-            job.status = "completed"
-            job.finished_at = now
+        mark_jobs_completed(session, batch.jobs, finished_at=now)
         current.updated_at = now
         session.commit()
         return WorkerOutcome(
@@ -236,18 +261,25 @@ def process_batch(
     status = _run_status(result)
     current.funnel_state = result.funnel_state.model_dump()
 
-    if result.text:
-        session.add(
-            Message(
-                conversation_id=current.id,
-                sender_type="ai",
-                message_type="text",
-                content=result.text,
-                message_status=stored_message_status(
-                    current.channel, "ai"
-                ),
-            )
+    # Every channel follows the same handoff rule (SID 4.3). Telegram no longer
+    # gets special treatment: the staff Inbox handles the conversation and the
+    # reply goes back to the customer on Telegram.
+    reply_text = result.text
+
+    new_message_id = None
+    if reply_text:
+        new_message = Message(
+            conversation_id=current.id,
+            sender_type="ai",
+            message_type="text",
+            content=reply_text,
+            message_status=stored_message_status(
+                current.channel, "ai"
+            ),
         )
+        session.add(new_message)
+        session.flush()
+        new_message_id = new_message.id
 
     if result.action == "handoff":
         reason = result.handoff_reason or "system_error"
@@ -271,15 +303,33 @@ def process_batch(
         error=result.blocked_reason or result.error_kind,
     )
 
-    for job in batch.jobs:
-        job.status = "completed"
-        job.finished_at = now
+    mark_jobs_completed(session, batch.jobs, finished_at=now)
 
     session.commit()
+
+    # Deliver the Telegram reply after commit. The send API runs outside the
+    # transaction; a failure never rolls back the conversation.
+    if current.channel == TELEGRAM_CHANNEL and new_message_id is not None:
+        delivered = False
+        try:
+            from backend.channels.telegram import deliver_telegram_message
+
+            delivered = deliver_telegram_message(session, new_message_id)
+        except Exception:  # noqa: BLE001 - delivery failure must not break the worker
+            logger.exception("Telegram delivery failed for conversation %d", current.id)
+
+        if not delivered:
+            failed = session.get(Message, new_message_id)
+            register_delivery_failure(
+                session,
+                current.id,
+                reason=failed.delivery_error if failed is not None else None,
+            )
+
     return WorkerOutcome(
         conversation_id=current.id,
         status=status,
-        reply_saved=bool(result.text),
+        reply_saved=bool(reply_text),
         handoff_reason=result.handoff_reason,
     )
 
@@ -347,11 +397,7 @@ def run_worker_loop(
 def fail_batch(session: Session, batch: JobBatch, *, error: str) -> None:
     """Mark a batch failed after an unexpected worker error."""
 
-    now = utcnow()
-    for job in batch.jobs:
-        job.status = "failed"
-        job.finished_at = now
-        job.error = error
+    mark_jobs_failed(session, batch.jobs, error=error)
     session.commit()
 
 

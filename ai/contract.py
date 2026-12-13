@@ -11,7 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 SenderType = Literal["customer", "ai", "human", "system"]
-Channel = Literal["website", "whatsapp"]
+Channel = Literal["website", "whatsapp", "telegram"]
 Language = Literal["ar", "en"]
 Action = Literal["reply", "handoff"]
 MessageType = Literal["text", "unsupported"]

@@ -782,6 +782,11 @@ class GeminiRunner(_ToolLoop):
                 }
             )
 
+        # Gemini rejects requests whose contents end with a model turn
+        # (HTTP 400 "Requests ending with a model turn are not supported").
+        while contents and contents[-1]["role"] == "model":
+            contents.pop()
+
         return contents, system_instruction
 
     @staticmethod

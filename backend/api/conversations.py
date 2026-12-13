@@ -6,17 +6,20 @@ valid staff session (auth arrives in Phase 4; for now they are open).
 
 from __future__ import annotations
 
-from typing import Annotated
-
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from backend.api.auth import get_current_user
-from backend.conversations.delivery import stored_message_status
+from backend.conversations.delivery import (
+    TELEGRAM_CHANNEL,
+    register_delivery_failure,
+    stored_message_status,
+)
 from backend.schemas.conversations import (
     AiRunSummary,
     AssignRequest,
@@ -30,8 +33,10 @@ from backend.schemas.conversations import (
 )
 from database.models import (
     AiJob,
+    AiRun,
     Conversation,
     Customer,
+    HandoffEvent,
     Message,
     User,
 )
@@ -39,6 +44,8 @@ from database.models.base import utcnow
 from database.session import session_scope
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+logger = logging.getLogger(__name__)
 
 
 # ── dependencies ─────────────────────────────────────────────────────
@@ -62,12 +69,42 @@ def list_conversations(
     search: str | None = Query(default=None),
     limit: int = Query(default=50, le=100),
 ) -> list[ConversationListItem]:
-    """List conversations with optional status filter and search."""
+    """List conversations with optional status filter and search.
 
-    statement = select(Conversation).options(
-        joinedload(Conversation.messages),
-        joinedload(Conversation.handoff_events),
-        joinedload(Conversation.customer),
+    The list is polled by the Inbox, so it must not load full histories. Three
+    aggregate subqueries fetch the last message id, the message count, and the
+    last handoff id; the two follow-up queries fetch only those rows.
+    """
+
+    last_message_id = (
+        select(func.max(Message.id))
+        .where(Message.conversation_id == Conversation.id)
+        .correlate(Conversation)
+        .scalar_subquery()
+    )
+    message_count = (
+        select(func.count(Message.id))
+        .where(Message.conversation_id == Conversation.id)
+        .correlate(Conversation)
+        .scalar_subquery()
+    )
+    last_handoff_id = (
+        select(func.max(HandoffEvent.id))
+        .where(HandoffEvent.conversation_id == Conversation.id)
+        .correlate(Conversation)
+        .scalar_subquery()
+    )
+
+    statement = (
+        select(
+            Conversation,
+            last_message_id.label("last_message_id"),
+            message_count.label("message_count"),
+            last_handoff_id.label("last_handoff_id"),
+        )
+        .options(joinedload(Conversation.customer))
+        .order_by(Conversation.updated_at.desc())
+        .limit(limit)
     )
 
     if status:
@@ -75,18 +112,45 @@ def list_conversations(
 
     if search:
         like = f"%{search}%"
-        statement = statement.join(Customer).where(
-            Customer.display_name.ilike(like)
+        statement = statement.where(
+            Conversation.customer_id.in_(
+                select(Customer.id).where(Customer.display_name.ilike(like))
+            )
         )
 
-    statement = statement.order_by(Conversation.updated_at.desc()).limit(limit)
+    rows = session.execute(statement).all()
 
-    rows = session.execute(statement).unique().scalars().all()
+    message_ids = {
+        row.last_message_id for row in rows if row.last_message_id is not None
+    }
+    handoff_ids = {
+        row.last_handoff_id for row in rows if row.last_handoff_id is not None
+    }
+    messages = (
+        {
+            message.id: message
+            for message in session.execute(
+                select(Message).where(Message.id.in_(message_ids))
+            ).scalars()
+        }
+        if message_ids
+        else {}
+    )
+    handoffs = (
+        {
+            event.id: event
+            for event in session.execute(
+                select(HandoffEvent).where(HandoffEvent.id.in_(handoff_ids))
+            ).scalars()
+        }
+        if handoff_ids
+        else {}
+    )
 
     out = []
-    for c in rows:
-        last = c.messages[-1] if c.messages else None
-        handoff = c.handoff_events[-1] if c.handoff_events else None
+    for c, last_id, count, handoff_id in rows:
+        last = messages.get(last_id)
+        handoff = handoffs.get(handoff_id)
         out.append(ConversationListItem(
             id=c.id,
             channel=c.channel,
@@ -99,7 +163,7 @@ def list_conversations(
             started_at=c.started_at,
             updated_at=c.updated_at,
             last_customer_message_at=c.last_customer_message_at,
-            message_count=len(c.messages),
+            message_count=count or 0,
         ))
     return out
 
@@ -118,8 +182,29 @@ def get_conversation(
     if conversation is None:
         raise HTTPException(status_code=404, detail="conversation not found")
 
-    resp = ConversationResponse.model_validate(conversation)
-    handoff = conversation.handoff_events[-1] if conversation.handoff_events else None
+    # Build the response from scalar columns only; ``model_validate`` would also
+    # read ``conversation.ai_runs`` and load the full run history.
+    resp = ConversationResponse(
+        id=conversation.id,
+        customer_id=conversation.customer_id,
+        channel=conversation.channel,
+        external_conversation_id=conversation.external_conversation_id,
+        public_token=conversation.public_token,
+        status=conversation.status,
+        priority=conversation.priority,
+        assigned_user_id=conversation.assigned_user_id,
+        started_at=conversation.started_at,
+        updated_at=conversation.updated_at,
+        last_customer_message_at=conversation.last_customer_message_at,
+        resolved_at=conversation.resolved_at,
+    )
+
+    handoff = session.execute(
+        select(HandoffEvent)
+        .where(HandoffEvent.conversation_id == conversation_id)
+        .order_by(HandoffEvent.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
     resp.handoff_reason = handoff.reason if handoff else None
     # WhatsApp 24-hour free-form window (SID 7.3).
     if conversation.channel == "whatsapp" and conversation.last_customer_message_at:
@@ -131,8 +216,13 @@ def get_conversation(
     else:
         resp.can_reply_free_form = True
         resp.window_expires_at = None
-    # recent ai runs (sources for the dashboard)
-    recent = sorted(conversation.ai_runs, key=lambda r: r.created_at, reverse=True)[:10]
+    # recent ai runs (sources for the dashboard); newest first, capped in SQL
+    recent = session.execute(
+        select(AiRun)
+        .where(AiRun.conversation_id == conversation_id)
+        .order_by(AiRun.created_at.desc(), AiRun.id.desc())
+        .limit(10)
+    ).scalars().all()
     resp.ai_runs = [
         AiRunSummary(
             id=r.id,
@@ -165,10 +255,12 @@ def list_messages(
     if conversation is None:
         raise HTTPException(status_code=404, detail="conversation not found")
 
-    return [
-        MessageResponse.model_validate(m)
-        for m in conversation.messages
-    ]
+    messages = session.execute(
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.id.asc())
+    ).scalars().all()
+    return [MessageResponse.model_validate(message) for message in messages]
 
 
 # ── create conversation + message (used by channel adapters) ─────────
@@ -177,8 +269,13 @@ def list_messages(
 def create_conversation(
     payload: ConversationCreate,
     session: SessionDep = ...,
+    user: CurrentUserDep = ...,
 ) -> ConversationResponse:
-    """Create a new conversation (used internally by channel adapters)."""
+    """Create a new conversation.
+
+    Not in the SID's route list and unused by the UI; kept for channel adapters
+    but staff-protected because it writes conversations.
+    """
 
     customer = session.get(Customer, payload.customer_id)
     if customer is None:
@@ -242,6 +339,31 @@ def create_message(
     session.add(message)
     session.commit()
     session.refresh(message)
+
+    # An external channel reply is only "sent" after the send API succeeds.
+    # The Inbox stays usable either way: a failure is stored on the message and
+    # raises a staff alert instead of breaking the request.
+    if (
+        conversation.channel == TELEGRAM_CHANNEL
+        and payload.sender_type in ("ai", "human")
+    ):
+        try:
+            from backend.channels.telegram import deliver_telegram_message
+
+            delivered = deliver_telegram_message(session, message.id)
+        except Exception:  # noqa: BLE001 - a failed send must not fail the reply
+            logger.exception(
+                "Telegram delivery failed for message %d", message.id
+            )
+            delivered = False
+
+        if not delivered:
+            register_delivery_failure(
+                session,
+                conversation.id,
+                reason=message.delivery_error,
+            )
+        session.refresh(message)
 
     return MessageResponse.model_validate(message)
 
@@ -317,14 +439,34 @@ def return_to_ai(
         .limit(1)
     ).scalar_one_or_none()
     if last_customer is not None:
-        existing = session.execute(
-            select(AiJob).where(AiJob.message_id == last_customer.id)
+        # A job alone is not proof of an answer: a completed job may have been
+        # discarded without a reply. Only a saved AI reply after the customer
+        # message counts as answered.
+        answered = session.execute(
+            select(Message.id)
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.sender_type == "ai",
+                Message.id > last_customer.id,
+            )
+            .limit(1)
         ).scalar_one_or_none()
-        if existing is None:
-            session.add(AiJob(
-                message_id=last_customer.id,
-                conversation_id=conversation_id,
-            ))
+        if answered is None:
+            job = session.execute(
+                select(AiJob).where(AiJob.message_id == last_customer.id)
+            ).scalar_one_or_none()
+            if job is None:
+                session.add(AiJob(
+                    message_id=last_customer.id,
+                    conversation_id=conversation_id,
+                ))
+            elif job.status in ("completed", "failed"):
+                # message_id is unique: revive the finished job instead of
+                # inserting a duplicate. Active jobs are left untouched.
+                job.status = "pending"
+                job.error = None
+                job.started_at = None
+                job.finished_at = None
 
     session.commit()
 

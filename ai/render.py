@@ -69,6 +69,25 @@ def discover_question(
     return "\n".join(lines)
 
 
+def greeting_reply(language: Language) -> str:
+    """A short, human greeting instead of the full category menu.
+
+    A visitor who says "hello" wants a welcome and an opening question, not a
+    wall of ten categories. The menu is still one "what do you have" away.
+    """
+
+    if language == "en":
+        return (
+            "Hi! How can I help?\n"
+            "Tell me the category or product you are looking for, "
+            "or ask me anything."
+        )
+    return (
+        "أهلاً بيك! أقدر أساعدك إزاي؟\n"
+        "اكتب اسم القسم أو المنتج اللي بتدور عليه، أو اسألني عن أي حاجة."
+    )
+
+
 def budget_question(language: Language, category_name: str) -> str:
     if language == "en":
         return (
@@ -93,22 +112,24 @@ def brand_list(
 ) -> str:
     if not brands:
         if language == "en":
-            limit = (
-                f" under {format_price(budget, None, language)}"
-                if budget is not None
-                else ""
-            )
+            if budget is None:
+                return (
+                    f"No brands in {category_name} right now.\n"
+                    'Try another category, or type "start over".'
+                )
             return (
-                f"No brands in {category_name}{limit}.\n"
+                f"No brands in {category_name} under "
+                f"{format_price(budget, None, language)}.\n"
                 'Type a higher number, or "start over".'
             )
-        limit = (
-            f" في حدود {format_price(budget, None, language)}"
-            if budget is not None
-            else ""
-        )
+        if budget is None:
+            return (
+                f"مفيش براندات في {category_name} دلوقتي.\n"
+                'جرّب قسم تاني، أو اكتب "من الأول".'
+            )
         return (
-            f"مفيش براند في {category_name}{limit}.\n"
+            f"مفيش براند في {category_name} في حدود "
+            f"{format_price(budget, None, language)}.\n"
             'اكتب رقم أكبر، أو "من الأول".'
         )
 
@@ -151,16 +172,6 @@ def product_list(
     offset: int,
     total: int,
 ) -> str:
-    def _price_range(product: ProductResult) -> str:
-        prices = [v.price for v in product.variants if v.price is not None]
-        if not prices:
-            return ""
-        currency = (product.variants[0].currency if product.variants else "EGP")
-        lo, hi = min(prices), max(prices)
-        if lo == hi:
-            return f" — {lo} {currency}"
-        return f" — {lo}-{hi} {currency}"
-
     def _url(product: ProductResult) -> str | None:
         priced = [v for v in product.variants if v.price is not None]
         rep = min(priced, key=lambda v: v.price) if priced else (
@@ -171,7 +182,7 @@ def product_list(
     if language == "en":
         lines = [f"Products from {brand_name}:"]
         for index, product in enumerate(products, start=1):
-            lines.append(f"• {index}. {product.name}{_price_range(product)}")
+            lines.append(f"• {index}. {product.name}")
             url = _url(product)
             if url:
                 lines.append(f"  {url}")
@@ -186,7 +197,7 @@ def product_list(
 
     lines = [f"منتجات {brand_name}:"]
     for index, product in enumerate(products, start=1):
-        lines.append(f"• {index}. {product.name}{_price_range(product)}")
+        lines.append(f"• {index}. {product.name}")
         url = _url(product)
         if url:
             lines.append(f"  {url}")
@@ -388,6 +399,7 @@ __all__ = [
     "details_reply",
     "discover_question",
     "format_price",
+    "greeting_reply",
     "not_found",
     "product_list",
     "reset_for_language",

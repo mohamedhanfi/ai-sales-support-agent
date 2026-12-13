@@ -23,7 +23,7 @@ SENDER_TYPES = ("customer", "ai", "human", "system")
 MESSAGE_TYPES = ("text", "unsupported")
 
 # Valid message statuses (SID 6.1).
-MESSAGE_STATUSES = ("received", "queued", "sent", "failed")
+MESSAGE_STATUSES = ("received", "queued", "sending", "sent", "failed")
 
 
 class Message(Base):
@@ -40,7 +40,7 @@ class Message(Base):
             name="ck_messages_message_type",
         ),
         CheckConstraint(
-            "message_status IN ('received', 'queued', 'sent', 'failed')",
+            "message_status IN ('received', 'queued', 'sending', 'sent', 'failed')",
             name="ck_messages_message_status",
         ),
         Index("ix_messages_conversation_id", "conversation_id"),

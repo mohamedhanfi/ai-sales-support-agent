@@ -53,6 +53,15 @@ function MessageRow({ message }: { message: Message }) {
           {message.at}
           {senderLabel ? ` • ${senderLabel}` : ""}
         </p>
+        {message.status === "failed" && (
+          <p
+            className="mt-1 rounded-md bg-bad-bg px-2 py-1 text-[11px] font-medium text-bad"
+            title={message.deliveryError ?? undefined}
+          >
+            فشل الإرسال
+            {message.deliveryError ? `: ${message.deliveryError}` : ""}
+          </p>
+        )}
         {message.sources && message.sources.length > 0 && (
           <details className="mt-1 text-[12px] text-muted">
             <summary className="cursor-pointer">

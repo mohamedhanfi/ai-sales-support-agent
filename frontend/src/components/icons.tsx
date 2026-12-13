@@ -125,3 +125,40 @@ export function ChatIcon({ className }: IconProps) {
   );
 }
 
+export function BellIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M18 9a6 6 0 1 0-12 0c0 5-2 6-2 6h16s-2-1-2-6" />
+      <path d="M10 19a2.2 2.2 0 0 0 4 0" />
+    </svg>
+  );
+}
+
+export function BellOffIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8.7 4.2A6 6 0 0 1 18 9c0 3.5 1 5 1.6 5.7M6.3 6.3C6.1 7.1 6 8 6 9c0 5-2 6-2 6h13" />
+      <path d="M10 19a2.2 2.2 0 0 0 4 0" />
+      <path d="m3 3 18 18" />
+    </svg>
+  );
+}
+

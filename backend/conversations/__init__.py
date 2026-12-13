@@ -4,8 +4,12 @@ Handles conversation state transitions, the ai_jobs queue, deduplication,
 handoff events, and auto-resolve jobs.
 """
 
-from backend.conversations.auto_resolve import resolve_inactive
-from backend.conversations.dedupe import is_duplicate
+from backend.conversations.auto_resolve import (
+    auto_resolve_once,
+    resolve_inactive,
+    run_auto_resolve_loop,
+)
+from backend.conversations.dedupe import external_message_key, is_duplicate
 from backend.conversations.delivery import (
     fail_interrupted_queued_messages,
     stored_message_status,
@@ -19,6 +23,8 @@ from backend.conversations.jobs import (
     JobBatch,
     complete_jobs,
     fail_jobs,
+    mark_jobs_completed,
+    mark_jobs_failed,
     recover_stuck_jobs,
     take_next_job,
     utcnow,
@@ -59,14 +65,19 @@ __all__ = [
     "build_handoff_event",
     "check_worker_readiness",
     "complete_jobs",
+    "auto_resolve_once",
+    "external_message_key",
     "fail_interrupted_queued_messages",
     "fail_jobs",
     "is_duplicate",
+    "mark_jobs_completed",
+    "mark_jobs_failed",
     "missing_worker_settings",
     "priority_for_reason",
     "process_batch",
     "recover_stuck_jobs",
     "resolve_inactive",
+    "run_auto_resolve_loop",
     "run_once",
     "run_worker_loop",
     "startup_maintenance",

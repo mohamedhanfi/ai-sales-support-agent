@@ -12,15 +12,13 @@ Responsibilities:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from database.models import AiJob
 from database.models.base import utcnow
-
-JobStatus = Literal["pending", "processing", "completed", "failed"]
 
 
 @dataclass
@@ -108,16 +106,48 @@ def take_next_job(
     )
 
 
+def mark_jobs_completed(
+    session: Session,
+    jobs: list[AiJob],
+    *,
+    finished_at: datetime | None = None,
+) -> None:
+    """Mark ``jobs`` ``completed`` without committing.
+
+    The worker commits once per batch (state + message + run + jobs), so the
+    status write must stay inside its transaction. ``complete_jobs`` is the
+    committing wrapper for callers that own their transaction.
+    """
+
+    now = finished_at or utcnow()
+    for job in jobs:
+        job.status = "completed"
+        job.finished_at = now
+
+
+def mark_jobs_failed(
+    session: Session,
+    jobs: list[AiJob],
+    *,
+    error: str,
+    finished_at: datetime | None = None,
+) -> None:
+    """Mark ``jobs`` ``failed`` with ``error`` without committing."""
+
+    now = finished_at or utcnow()
+    for job in jobs:
+        job.status = "failed"
+        job.finished_at = now
+        job.error = error
+
+
 def complete_jobs(
     session: Session,
     jobs: list[AiJob],
 ) -> None:
-    """Mark a list of jobs ``completed`` with a finished timestamp."""
+    """Mark a list of jobs ``completed`` and commit."""
 
-    now = utcnow()
-    for job in jobs:
-        job.status = "completed"
-        job.finished_at = now
+    mark_jobs_completed(session, jobs)
     session.commit()
 
 
@@ -127,11 +157,18 @@ def fail_jobs(
     *,
     error: str,
 ) -> None:
-    """Mark a list of jobs ``failed`` with an error message."""
+    """Mark a list of jobs ``failed`` with an error message and commit."""
 
-    now = utcnow()
-    for job in jobs:
-        job.status = "failed"
-        job.finished_at = now
-        job.error = error
+    mark_jobs_failed(session, jobs, error=error)
     session.commit()
+
+
+__all__ = [
+    "JobBatch",
+    "complete_jobs",
+    "fail_jobs",
+    "mark_jobs_completed",
+    "mark_jobs_failed",
+    "recover_stuck_jobs",
+    "take_next_job",
+]

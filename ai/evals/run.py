@@ -516,19 +516,27 @@ class FactsEchoRunner:
 
     The funnel eval checks the facts and the state, not the model's wording, so
     it uses this stand-in instead of a provider. Live runs use a real runner.
+
+    ``build_messages`` appends ``funnel_summary`` then ``funnel_facts`` to the
+    system prompt, followed by a fixed instruction line. This runner echoes the
+    facts block verbatim by splitting on that boundary.
     """
 
-    def run(self, messages, session):  # noqa: ANN001
+    _FACTS_SUMMARY_MARKER = "FUNNEL CONTEXT:"
+    _FACTS_END_MARKER = "\n\nThis result replaces tool calls for this turn"
+
+    def run(self, messages, session, *, allow_tools=True):  # noqa: ANN001
         system = str(messages[0].get("content") or "")
-        marker = (
-            "DETERMINISTIC CATALOG RESULT (authoritative data read from "
-            "the database):\n"
-        )
         body = ""
-        if marker in system:
-            body = system.split(marker, 1)[1].split(
-                "\n\nWrite the customer reply now", 1
-            )[0]
+        if self._FACTS_END_MARKER in system:
+            head = system.split(self._FACTS_END_MARKER, 1)[0]
+            start = head.rfind(self._FACTS_SUMMARY_MARKER)
+            if start != -1:
+                line_end = head.find("\n", start)
+                if line_end != -1:
+                    body = head[line_end:].strip()
+            else:
+                body = head.strip()
         return AgentRun(text=body)
 
 

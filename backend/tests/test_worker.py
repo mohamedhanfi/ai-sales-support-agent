@@ -2,9 +2,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
+import backend.channels.telegram as telegram_channel
 from ai.config import AISettings
 from ai.contract import FunnelState, GenerateReplyResult
 from backend.conversations.delivery import (
@@ -18,7 +20,14 @@ from backend.conversations.runtime import (
 )
 from backend.conversations.worker import fail_batch, process_batch, run_once
 from backend.core.config import Settings
-from database.models import AiJob, AiRun, Conversation, Customer, HandoffEvent, Message
+from database.models import (
+    AiJob,
+    AiRun,
+    Conversation,
+    Customer,
+    HandoffEvent,
+    Message,
+)
 
 
 def settings() -> AISettings:
@@ -194,6 +203,144 @@ def test_handoff_updates_state_and_priority(session: Session) -> None:
     assert event.triggered_by == "ai"
 
 
+def handoff_result(reason: str = "complaint", text: str = "") -> GenerateReplyResult:
+    return GenerateReplyResult(
+        action="handoff",
+        text=text,
+        language="ar",
+        handoff_reason=reason,
+        model="test-model",
+    )
+
+
+def test_telegram_handoff_goes_to_the_inbox(session: Session) -> None:
+    conversation, _ = setup_conversation(session, channel="telegram")
+    batch = take_next_job(session)
+
+    outcome = process_batch(
+        session,
+        batch,
+        generate=lambda request, **kwargs: handoff_result(),
+        settings=settings(),
+    )
+
+    assert outcome.handoff_reason == "complaint"
+    assert outcome.reply_saved is False
+
+    session.refresh(conversation)
+    assert conversation.status == "NEEDS_ATTENTION"
+    assert conversation.priority == "URGENT"
+
+    event = session.execute(select(HandoffEvent)).scalar_one()
+    assert event.reason == "complaint"
+    assert event.triggered_by == "ai"
+    assert session.execute(
+        select(Message).where(Message.sender_type == "ai")
+    ).first() is None
+
+
+def test_telegram_ai_reply_is_delivered_after_commit(
+    session: Session,
+    monkeypatch,
+) -> None:
+    conversation, _ = setup_conversation(session, channel="telegram")
+    conversation.external_conversation_id = "123"
+    session.commit()
+
+    sent: list[tuple[int, str]] = []
+    monkeypatch.setattr(
+        telegram_channel,
+        "settings",
+        SimpleNamespace(telegram_bot_token="test-token"),
+    )
+    monkeypatch.setattr(
+        telegram_channel,
+        "_send_telegram_message_sync",
+        lambda chat_id, text: sent.append((chat_id, text)) or {"ok": True},
+    )
+
+    batch = take_next_job(session)
+    outcome = process_batch(
+        session,
+        batch,
+        generate=lambda request, **kwargs: handoff_result(text="هحولك لموظف."),
+        settings=settings(),
+    )
+
+    assert outcome.reply_saved is True
+    assert sent == [(123, "هحولك لموظف.")]
+
+    stored = session.execute(
+        select(Message).where(Message.sender_type == "ai")
+    ).scalar_one()
+    assert stored.message_status == "sent"
+    assert stored.delivery_error is None
+
+    session.refresh(conversation)
+    assert conversation.status == "NEEDS_ATTENTION"
+
+
+def test_telegram_delivery_failure_flags_the_inbox(
+    session: Session,
+    monkeypatch,
+) -> None:
+    conversation, _ = setup_conversation(session, channel="telegram")
+    conversation.external_conversation_id = "123"
+    session.commit()
+
+    monkeypatch.setattr(
+        telegram_channel,
+        "settings",
+        SimpleNamespace(telegram_bot_token="test-token"),
+    )
+    monkeypatch.setattr(telegram_channel, "DELIVERY_RETRY_SECONDS", ())
+
+    def fail_send(chat_id, text):
+        raise RuntimeError("telegram is down")
+
+    monkeypatch.setattr(telegram_channel, "_send_telegram_message_sync", fail_send)
+
+    batch = take_next_job(session)
+    process_batch(
+        session,
+        batch,
+        generate=lambda request, **kwargs: reply("رد عادي"),
+        settings=settings(),
+    )
+
+    stored = session.execute(
+        select(Message).where(Message.sender_type == "ai")
+    ).scalar_one()
+    assert stored.message_status == "failed"
+    assert "telegram is down" in (stored.delivery_error or "")
+
+    session.refresh(conversation)
+    assert conversation.status == "NEEDS_ATTENTION"
+    assert conversation.priority == "NORMAL"
+    event = session.execute(select(HandoffEvent)).scalar_one()
+    assert event.reason == "system_error"
+
+
+def test_website_handoff_keeps_existing_behavior(session: Session) -> None:
+    conversation, _ = setup_conversation(session)
+    batch = take_next_job(session)
+
+    outcome = process_batch(
+        session,
+        batch,
+        generate=lambda request, **kwargs: handoff_result(text="هحولك لموظف."),
+        settings=settings(),
+    )
+
+    assert outcome.reply_saved is True
+    session.refresh(conversation)
+    assert conversation.status == "NEEDS_ATTENTION"
+    stored = session.execute(
+        select(Message).where(Message.sender_type == "ai")
+    ).scalar_one()
+    assert stored.message_status == "sent"
+
+
 def test_state_change_mid_run_discards_reply(session: Session) -> None:
     conversation, _ = setup_conversation(session)
     batch = take_next_job(session)
@@ -313,6 +460,92 @@ def test_history_is_limited_to_the_configured_window(session: Session) -> None:
     assert captured == [2]
 
 
+def test_history_is_cut_at_the_trigger_message(session: Session) -> None:
+    conversation, messages = setup_conversation(session)
+    # Staff activity saved after the queued customer message (resume job).
+    session.add(Message(
+        conversation_id=conversation.id,
+        sender_type="human",
+        message_type="text",
+        content="رد الموظف",
+        message_status="sent",
+    ))
+    session.add(Message(
+        conversation_id=conversation.id,
+        sender_type="system",
+        message_type="text",
+        content="المحادثة رجعت للـ AI",
+        message_status="sent",
+    ))
+    session.commit()
+    batch = take_next_job(session)
+    captured: list = []
+
+    process_batch(
+        session,
+        batch,
+        generate=lambda request, **kwargs: (
+            captured.append(request.messages) or reply()
+        ),
+        settings=settings(),
+    )
+
+    history = captured[0]
+    assert history[-1].sender_type == "customer"
+    assert history[-1].text == messages[0].content
+    assert all(m.sender_type != "human" for m in history)
+    assert all(m.text != "المحادثة رجعت للـ AI" for m in history)
+
+
+def test_history_cut_keeps_all_coalesced_customer_messages(
+    session: Session,
+) -> None:
+    conversation, messages = setup_conversation(session, job_count=2)
+    session.add(Message(
+        conversation_id=conversation.id,
+        sender_type="human",
+        message_type="text",
+        content="رد الموظف",
+        message_status="sent",
+    ))
+    session.commit()
+    batch = take_next_job(session)
+    captured: list = []
+
+    process_batch(
+        session,
+        batch,
+        generate=lambda request, **kwargs: (
+            captured.append(request.messages) or reply()
+        ),
+        settings=settings(),
+    )
+
+    history = captured[0]
+    assert [m.text for m in history] == [m.content for m in messages]
+
+
+def test_history_orders_equal_timestamps_by_id(session: Session) -> None:
+    _, messages = setup_conversation(session, job_count=2)
+    fixed = messages[0].created_at
+    for message in messages:
+        message.created_at = fixed
+    session.commit()
+    batch = take_next_job(session)
+    captured: list = []
+
+    process_batch(
+        session,
+        batch,
+        generate=lambda request, **kwargs: (
+            captured.append(request.messages) or reply()
+        ),
+        settings=settings(),
+    )
+
+    assert [m.text for m in captured[0]] == [m.content for m in messages]
+
+
 def test_run_once_returns_none_when_queue_is_empty(session: Session) -> None:
     assert run_once(session, settings=settings()) is None
 
@@ -342,14 +575,17 @@ def test_fail_batch_records_error(session: Session) -> None:
     assert job.error == "worker crashed"
 
 
-def test_website_reply_is_sent_but_whatsapp_reply_is_queued(
+def test_website_reply_is_sent_but_external_replies_are_queued(
     session: Session,
 ) -> None:
     assert stored_message_status("website", "ai") == "sent"
     assert stored_message_status("website", "human") == "sent"
     assert stored_message_status("whatsapp", "ai") == "queued"
     assert stored_message_status("whatsapp", "human") == "queued"
+    assert stored_message_status("telegram", "ai") == "queued"
+    assert stored_message_status("telegram", "human") == "queued"
     assert stored_message_status("website", "customer") == "received"
+    assert stored_message_status("telegram", "customer") == "received"
 
 
 def test_whatsapp_ai_reply_stays_queued(session: Session) -> None:
@@ -369,7 +605,7 @@ def test_whatsapp_ai_reply_stays_queued(session: Session) -> None:
     assert stored.message_status == "queued"
 
 
-def test_startup_marks_queued_whatsapp_messages_failed(
+def test_startup_marks_unfinished_external_messages_failed(
     session: Session,
 ) -> None:
     conversation, _ = setup_conversation(session, channel="whatsapp")
@@ -380,6 +616,25 @@ def test_startup_marks_queued_whatsapp_messages_failed(
             message_type="text",
             content="رد سابق",
             message_status="queued",
+        )
+    )
+    telegram, _ = setup_conversation(session, channel="telegram")
+    session.add(
+        Message(
+            conversation_id=telegram.id,
+            sender_type="human",
+            message_type="text",
+            content="رد تليجرام",
+            message_status="queued",
+        )
+    )
+    session.add(
+        Message(
+            conversation_id=telegram.id,
+            sender_type="human",
+            message_type="text",
+            content="رد قيد الإرسال",
+            message_status="sending",
         )
     )
     website, _ = setup_conversation(session, channel="website")
@@ -396,12 +651,13 @@ def test_startup_marks_queued_whatsapp_messages_failed(
 
     failed = fail_interrupted_queued_messages(session)
 
-    assert failed == 1
-    queued = session.execute(
-        select(Message).where(Message.content == "رد سابق")
-    ).scalar_one()
-    assert queued.message_status == "failed"
-    assert queued.delivery_error == "interrupted"
+    assert failed == 3
+    for content in ("رد سابق", "رد تليجرام", "رد قيد الإرسال"):
+        message = session.execute(
+            select(Message).where(Message.content == content)
+        ).scalar_one()
+        assert message.message_status == "failed"
+        assert message.delivery_error == "interrupted"
     website_message = session.execute(
         select(Message).where(Message.content == "رد ويب")
     ).scalar_one()

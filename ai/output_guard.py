@@ -29,6 +29,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from typing import Any
 
 from database.search.normalize import normalize, normalize_digits
@@ -357,6 +358,36 @@ def _line_bounds(text: str, start: int, end: int) -> tuple[int, int]:
     return line_start, line_end
 
 
+@lru_cache(maxsize=64)
+def _name_variants(priced_names: tuple[str, ...]) -> dict[str, str]:
+    """Map each searchable name form to the full priced product name.
+
+    The model often shortens a long product name to its leading tokens
+    (``كرياتين بلاتنيوم`` for ``كرياتين بلاتنيوم مونوهيدرات``). A shortened form
+    is accepted only when it identifies exactly one priced name, so an
+    ambiguous prefix such as ``كرياتين مونوهيدرات`` never associates a price by
+    guesswork.
+    """
+
+    variants: dict[str, str] = {name: name for name in priced_names}
+    for name in priced_names:
+        tokens = name.split()
+        for length in range(len(tokens) - 1, 1, -1):
+            prefix = " ".join(tokens[:length])
+            if len(prefix) < _MIN_PRODUCT_NAME_LENGTH:
+                break
+            owners = {
+                other
+                for other in priced_names
+                if other == prefix or other.startswith(prefix + " ")
+            }
+            if len(owners) != 1:
+                # Shorter prefixes can only match more names.
+                break
+            variants.setdefault(prefix, name)
+    return variants
+
+
 def _claimed_product_name(
     text: str,
     claim: PriceClaim,
@@ -368,6 +399,9 @@ def _claimed_product_name(
     variants do not hide a name. The claim's offset is scaled into that
     normalized string; the exact offset is irrelevant because only relative
     distance within one line is used.
+
+    Returns the full priced name, including when the reply used an unambiguous
+    shortened form of it.
     """
 
     if not priced_names:
@@ -379,23 +413,26 @@ def _claimed_product_name(
     segment_norm = normalize(segment)
     if not segment_norm:
         return None
-    ratio = len(segment_norm) / len(segment)
-    position = int((claim.start - line_start) * ratio)
+    # Position of the claim inside the normalized segment. Normalizing the
+    # prefix keeps the offset exact even when punctuation/diacritics are
+    # removed (scaling by a whole-line ratio drifts on mixed text).
+    position = len(normalize(segment[: claim.start - line_start]))
 
     best: tuple[int, int] | None = None
     best_name: str | None = None
-    for name in priced_names:
-        for match in re.finditer(_name_pattern(name), segment_norm):
+    for variant, full_name in _name_variants(priced_names).items():
+        for match in re.finditer(_name_pattern(variant), segment_norm):
+            # Distance to where the name starts. A reply writes either
+            # "name — price" or "price (name)"; measuring only the end of the
+            # name would associate the number with the previous item.
             if match.start() <= position <= match.end():
                 distance = 0
             else:
-                distance = min(
-                    abs(match.start() - position), abs(match.end() - position)
-                )
-            key = (distance, -len(name))
+                distance = abs(match.start() - position)
+            key = (distance, -len(variant))
             if best is None or key < best:
                 best = key
-                best_name = name
+                best_name = full_name
     return best_name
 
 

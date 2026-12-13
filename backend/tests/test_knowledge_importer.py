@@ -86,6 +86,40 @@ def test_second_import_is_unchanged_then_updates(session) -> None:
     assert stored.content == "Ships in 5 days."
 
 
+def test_renamed_record_retires_the_old_one(session) -> None:
+    import_knowledge(
+        session,
+        _policies(),
+        _faqs(),
+        max_chars=10_000,
+        retire_policies=True,
+        retire_faqs=True,
+    )
+    session.commit()
+
+    renamed = [
+        {"policy_type": "shipping", "title": "Shipping 2", "content": "Ships in 4 days."}
+    ]
+    report = import_knowledge(
+        session,
+        renamed,
+        [{"question": "How long?", "answer": "4 days.", "category": "shipping"}],
+        max_chars=10_000,
+        retire_policies=True,
+        retire_faqs=True,
+    )
+    session.commit()
+
+    assert report.totals.policies_imported == 1
+    assert report.totals.policies_retired == 2
+    assert report.totals.faqs_retired == 1
+    active = session.query(StorePolicy).filter_by(is_active=True).all()
+    assert [(row.policy_type, row.title) for row in active] == [
+        ("shipping", "Shipping 2")
+    ]
+    assert session.query(StorePolicy).filter_by(is_active=False).count() == 2
+
+
 def test_validate_reports_missing_fields() -> None:
     total, issues = validate_knowledge(
         [{"policy_type": "shipping", "title": "", "content": ""}],

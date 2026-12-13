@@ -225,12 +225,13 @@ The funnel resolves catalog navigation to authoritative facts (names, sizes, pri
 | Stage | Question it answers | Facts built from |
 |---|---|---|
 | `discover` | Which category? | Categories with product counts |
-| `category` | Which budget, then which brand? | One budget question, then brands with product counts |
+| `category` | Which brand? (budget optional) | Brands with product counts |
 | `brand` | Which product? | Products of that brand |
 | `product` | Which variant? | Variants as `• name — size — price currency` |
 | `details` | Which field? | One variant's stored fields |
 
-- Discovery lists categories first, asks the budget once, then lists brands. A named category asks the budget once. A named brand skips the category step. A bare number at the brand or product stage is read as a new budget. A greeting or an empty first turn shows the category menu; any other first turn the funnel cannot map (for example `عايز منتجات أزيد بالوزن`) goes to the agent instead of repeating the same menu.
+- Discovery lists categories first, then brands. A named category goes straight to its brands; the budget only narrows the list when the customer states one, and "no limit" / "مش مهم" clears it. A named brand skips the category step. A bare number at the brand or product stage is read as a new budget. A greeting gets a short welcome and an opening question ("how can I help?"), while an empty first turn or an explicit "what do you sell" shows the category menu; any other first turn the funnel cannot map (for example `عايز منتجات أزيد بالوزن`) goes to the agent instead of repeating the same menu.
+  - *Approved change (2026-12-09):* the single budget question before the brand list was removed by explicit product decision. Customers who name a category now see its brands immediately, and a greeting no longer dumps the full menu. This bullet is the source of truth; code, tests and evals follow it.
 - Every funnel query is scoped by category or brand and, when the customer gave one, `budget_max`. Lists are paged (8 brands, 5 products) and the facts state the page and the total.
 - All funnel facts are plain chat text from fixed templates in Arabic and English. A missing price is never filled in: it renders as `السعر غير متوفر` / `price not available`. Presence is described as `موجود في الكتالوج`, never as live stock.
 - The funnel is a pure decision layer: it receives the saved `FunnelState`, returns a new one plus the facts, and never writes messages or changes status. `backend/` persists the state.

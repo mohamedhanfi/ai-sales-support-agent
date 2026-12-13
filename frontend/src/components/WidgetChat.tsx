@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { MessageText } from "@/components/MessageText";
-import { SendIcon } from "@/components/icons";
 import {
+  ChatApiError,
   createChatSession,
   sendChatMessage,
   pollChatMessages,
@@ -17,100 +17,260 @@ type ChatEntry = {
   text: string;
 };
 
+// The token survives refreshes so a returning customer keeps the same
+// conversation. It is removed when the server rejects it.
+const STORAGE_KEY = "ai_sales_widget_session_token";
+
+// Polling is a long poll every two seconds; transient failures back off so the
+// widget does not hammer a restarting API.
+const POLL_INTERVAL_MS = 2000;
+const POLL_MAX_BACKOFF_MS = 15000;
+
+function readStoredToken(): string | null {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeToken(token: string): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, token);
+  } catch {
+    // Storage can be blocked (private mode); the session still works in memory.
+  }
+}
+
+function clearStoredToken(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function entryFromMessage(message: ChatMessage): ChatEntry {
+  const from =
+    message.sender_type === "customer"
+      ? "customer"
+      : message.sender_type === "human"
+        ? "staff"
+        : message.sender_type === "system"
+          ? "system"
+          : "ai";
+  return { id: String(message.id), from, text: message.content };
+}
+
+function mergeEntries(previous: ChatEntry[], incoming: ChatMessage[]): ChatEntry[] {
+  const seen = new Set(previous.map((entry) => entry.id));
+  const next = [...previous];
+  for (const message of incoming) {
+    const key = String(message.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push(entryFromMessage(message));
+  }
+  return next;
+}
+
 export function WidgetChat() {
   const [messages, setMessages] = useState<ChatEntry[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingText, setPendingText] = useState<string | null>(null);
+  const [failedText, setFailedText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [lastId, setLastId] = useState(0);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [status, setStatus] = useState("");
+  // The newest message id lives in a ref: polling must not restart (and reset
+  // its backoff) every time a message arrives.
+  const lastIdRef = useRef(0);
+  const startingRef = useRef(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    createChatSession("Guest")
-      .then((s) => {
-        if (cancelled) return;
-        setToken(s.session_token);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : "تعذر بدء الجلسة");
-      });
-    return () => {
-      cancelled = true;
-    };
+  const startSession = useCallback(async (): Promise<string | null> => {
+    if (startingRef.current) return null;
+    startingRef.current = true;
+    try {
+      const session = await createChatSession("Guest");
+      storeToken(session.session_token);
+      setMessages([]);
+      lastIdRef.current = 0;
+      setToken(session.session_token);
+      setStatus("AI_HANDLING");
+      setPendingText(null);
+      setFailedText(null);
+      setError(null);
+      return session.session_token;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذر بدء الجلسة");
+      return null;
+    } finally {
+      startingRef.current = false;
+    }
   }, []);
+
+  // Restore the stored session after hydration, or start a new one.
+  useEffect(() => {
+    const stored = readStoredToken();
+    if (stored) {
+      // localStorage is only readable after hydration; the token lives in an
+      // external store, so this one-time sync is intentional.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setToken(stored);
+    } else {
+      void startSession();
+    }
+  }, [startSession]);
 
   useEffect(() => {
     if (!token) return;
-    const poll = async () => {
+    let cancelled = false;
+    let failure = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const schedule = (delayMs: number) => {
+      if (cancelled) return;
+      timer = setTimeout(() => void tick(), delayMs);
+    };
+
+    const tick = async () => {
       try {
-        const res = await pollChatMessages(token, lastId);
-        if (res.messages.length > 0) {
-          setMessages((prev) => {
-            const ids = new Set(prev.map((m) => m.id));
-            const next = [...prev];
-            for (const m of res.messages) {
-              const key = String(m.id);
-              if (ids.has(key)) continue;
-              ids.add(key);
-              const from =
-                m.sender_type === "customer"
-                  ? "customer"
-                  : m.sender_type === "human"
-                    ? "staff"
-                    : m.sender_type === "system"
-                      ? "system"
-                      : "ai";
-              next.push({ id: key, from, text: m.content });
-            }
-            return next;
-          });
-          const maxId = Math.max(...res.messages.map((m) => m.id), lastId);
-          setLastId(maxId);
+        const res = await pollChatMessages(token, lastIdRef.current);
+        if (cancelled) return;
+        failure = 0;
+        setStatus(res.status);
+        if (res.expired) {
+          // Resolved past the reopen window: the next message would start a
+          // new conversation anyway, so rotate now and hide the stale history.
+          clearStoredToken();
+          setToken(null);
+          void startSession();
+          return;
         }
-      } catch {
-        /* ignore transient poll errors */
+        if (res.messages.length > 0) {
+          lastIdRef.current = Math.max(
+            lastIdRef.current,
+            ...res.messages.map((message) => message.id),
+          );
+          setMessages((prev) => mergeEntries(prev, res.messages));
+        }
+        schedule(POLL_INTERVAL_MS);
+      } catch (e) {
+        if (cancelled) return;
+        if (e instanceof ChatApiError && (e.status === 401 || e.status === 404)) {
+          // The stored token is no longer valid; start a fresh conversation.
+          clearStoredToken();
+          setToken(null);
+          setMessages([]);
+          lastIdRef.current = 0;
+          setStatus("");
+          void startSession();
+          return;
+        }
+        // Transient failures back off instead of hammering the API.
+        failure += 1;
+        const backoff = POLL_INTERVAL_MS * 2 ** Math.min(failure, 3);
+        schedule(Math.min(backoff, POLL_MAX_BACKOFF_MS));
       }
     };
-    poll();
-    pollRef.current = setInterval(poll, 2000);
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
-  }, [token, lastId]);
 
-  const send = async () => {
-    const text = draft.trim();
-    if (!text || busy || !token) return;
-    setDraft("");
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [token, startSession]);
+
+  const send = async (textOverride?: string) => {
+    const text = (textOverride ?? draft).trim();
+    if (!text || busy) return;
+
+    let activeToken = token;
+    if (!activeToken) {
+      activeToken = await startSession();
+      if (!activeToken) return;
+    }
+
+    if (textOverride === undefined) setDraft("");
+    setPendingText(text);
+    setFailedText(null);
     setError(null);
     setBusy(true);
     try {
-      const m = await sendChatMessage(token, text);
-      setMessages((prev) => [
-        ...prev,
-        { id: String(m.id), from: "customer", text: m.content },
-      ]);
-      setLastId((prev) => Math.max(prev, m.id));
+      let message: ChatMessage;
+      try {
+        message = await sendChatMessage(activeToken, text);
+      } catch (e) {
+        if (e instanceof ChatApiError && (e.status === 401 || e.status === 404)) {
+          // Expired token: start a new conversation and resend once.
+          clearStoredToken();
+          const fresh = await startSession();
+          if (!fresh) throw e;
+          message = await sendChatMessage(fresh, text);
+        } else {
+          throw e;
+        }
+      }
+
+      if (message.session_token) {
+        // The previous conversation was resolved outside the reopen window, so
+        // the server started a new one. Keep only the message we just sent.
+        storeToken(message.session_token);
+        setMessages([entryFromMessage(message)]);
+        lastIdRef.current = message.id;
+        setToken(message.session_token);
+        setStatus("AI_HANDLING");
+      } else {
+        setMessages((prev) => [...prev, entryFromMessage(message)]);
+        lastIdRef.current = Math.max(lastIdRef.current, message.id);
+      }
+      setFailedText(null);
     } catch (e) {
+      // Keep the text so the customer can retry without retyping it.
+      setFailedText(text);
       setError(e instanceof Error ? e.message : "تعذر إرسال الرسالة");
     } finally {
+      setPendingText(null);
       setBusy(false);
     }
   };
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-3 py-4">
-      <header className="border-b border-line pb-3">
-        <h1 className="text-base font-semibold">محادثة المتجر</h1>
-        <p className="mt-1 text-xs text-muted">
-          ردود AI + تحويل لموظف عند الحاجة.
-        </p>
+      <header className="flex items-start justify-between gap-3 border-b border-line pb-3">
+        <div>
+          <h1 className="text-base font-semibold">محادثة المتجر</h1>
+          <p className="mt-1 text-xs text-muted">
+            ردود AI + تحويل لموظف عند الحاجة.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            // A shared browser must not continue the previous visitor's
+            // conversation. Clearing the stored token starts a fresh session.
+            clearStoredToken();
+            setToken(null);
+            setError(null);
+            void startSession();
+          }}
+          className="shrink-0 rounded-full border border-line px-3 py-1.5 text-[11px] text-muted hover:text-fg"
+        >
+          محادثة جديدة
+        </button>
       </header>
 
+      {status === "NEEDS_ATTENTION" || status === "HUMAN_HANDLING" ? (
+        <p className="mt-2 rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent">
+          {status === "HUMAN_HANDLING"
+            ? "موظف بيتابع المحادثة معاك."
+            : "تم تحويل المحادثة لموظف — هيرد عليك في أقرب وقت."}
+        </p>
+      ) : null}
+
       <section className="mt-3 min-h-64 flex-1 space-y-2 overflow-y-auto rounded-xl border border-line bg-surface p-3">
-        {messages.length === 0 ? (
+        {messages.length === 0 && !pendingText && !failedText ? (
           <p className="text-center text-xs text-muted">ابدأ المحادثة...</p>
         ) : null}
         {messages.map((m) => (
@@ -142,7 +302,31 @@ export function WidgetChat() {
             </div>
           </div>
         ))}
-        {busy ? <p className="text-xs text-muted">جارٍ الإرسال…</p> : null}
+        {pendingText ? (
+          <div className="flex justify-start">
+            <div className="max-w-[85%] rounded-xl border border-dashed border-line bg-bg px-3 py-2 text-sm opacity-70">
+              {pendingText}
+              <span className="mt-1 block text-[10px] text-muted">
+                جارٍ الإرسال…
+              </span>
+            </div>
+          </div>
+        ) : null}
+        {failedText ? (
+          <div className="flex justify-start">
+            <div className="max-w-[85%] rounded-xl border border-bad/40 bg-bad-bg px-3 py-2 text-sm">
+              {failedText}
+              <button
+                type="button"
+                onClick={() => void send(failedText)}
+                disabled={busy}
+                className="mt-1 block text-[11px] font-semibold text-bad underline disabled:opacity-50"
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          </div>
+        ) : null}
       </section>
 
       {error ? (

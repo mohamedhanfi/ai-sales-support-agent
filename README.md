@@ -20,9 +20,11 @@ An AI sales and support agent for online supplement stores. It answers from the 
 | AI agent: rules, tools, output guard, model fallback | Working (try it in the playground) |
 | Conversation backend: state machine, job queue, worker, handoff | Working, covered by tests |
 | Staff dashboard: login and inbox (API-backed) | Working |
+| Staff handoff alerts: in-dashboard toast + sound + browser notification, with a toggle | Working, covered by tests |
 | Dashboard products and analytics pages | Demo data for now |
 | Agent-led conversation flow and the new prompt | In progress |
-| Website chat widget and WhatsApp channel | Planned (nothing yet feeds messages into the queue) |
+| Website chat widget: token sessions, polling with backoff, handoff and human replies | Working, covered by tests |
+| WhatsApp channel | Planned (nothing yet feeds WhatsApp messages into the queue) |
 
 ## Quick start
 
@@ -46,6 +48,13 @@ cd frontend && npm install && npm run dev                # UI on http://localhos
 
 Open `http://localhost:3000/playground` to chat with the agent. If the model name is wrong, run `python -m backend.scripts.check_llm`.
 
+The website channel has two more pages:
+
+- `http://localhost:3000/demo-store` — a stand-in storefront that embeds the widget.
+- `http://localhost:3000/widget` — the customer chat on its own. It starts a token session, polls for replies, and shows handoff and staff messages.
+
+To watch a handoff end to end, send a message that needs a human (for example an order cancellation) from the widget, then answer it from `http://localhost:3000/inbox`; the staff reply appears in the widget. While any dashboard page is open, a new handoff raises a toast and a sound; if the tab is hidden and notification permission was granted, a browser notification is shown too. The "تنبيهات التدخل" toggle (sidebar or mobile header) turns these alerts on or off and remembers the choice.
+
 ## Configuration
 
 Copy `.env.example` to `.env` (never commit it). The important groups:
@@ -57,6 +66,12 @@ Copy `.env.example` to `.env` (never commit it). The important groups:
 | LLM fallback (optional) | `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_MODEL` |
 | Safety and cost | `LLM_STARTUP_CHECK`, `LLM_MAX_CALLS_PER_DAY`, `LLM_TIMEOUT_SECONDS` |
 | Owner account | `SEED_OWNER_EMAIL`, `SEED_OWNER_PASSWORD`, `SEED_OWNER_NAME` |
+| Conversation lifecycle | `AUTO_RESOLVE_HOURS`, `REOPEN_WINDOW_HOURS`, `BUSINESS_HOURS_TEXT`, `AI_JOB_MAX_ATTEMPTS` |
+| Agent behaviour | `AGENT_MODE`, `KNOWLEDGE_CONTEXT_MAX_CHARS`, `HISTORY_MESSAGE_LIMIT`, `LLM_MAX_TOOL_ROUNDS` |
+| Website chat limits | `CHAT_MAX_MESSAGE_CHARS`, `CHAT_MAX_MESSAGES_PER_HOUR`, `CHAT_SESSIONS_PER_IP_PER_HOUR` |
+| Widget embedding | `WIDGET_ALLOWED_ORIGINS` |
+
+`WIDGET_ALLOWED_ORIGINS` is a comma- or space-separated list of store origins allowed to frame `/widget`. Empty means same-origin only, which is what the bundled `/demo-store` page uses. Every other frontend route, including the dashboard, is served with `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
 
 Replace every empty value yourself; the file lists exactly what the code reads.
 
@@ -72,13 +87,16 @@ Replace every empty value yourself; the file lists exactly what the code reads.
 | `python -m backend.scripts.check_data` | Read-only data quality report and gap list |
 | `python -m backend.scripts.scan_secrets` | Scan for committed secrets |
 | `pytest` | Run all tests |
+| `cd frontend && npm run test:unit` | Widget component tests (Vitest + Testing Library, no server) |
+| `cd frontend && npm run test:integration` | Framing/CSP headers against a real Next.js server it starts itself |
+| `cd frontend && npm test` | Both frontend suites |
 | `python -m ai.evals.run --limit 10` | Live evaluation (uses your LLM quota) |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    C[Customer<br/>website chat / WhatsApp - planned] --> B[Backend - FastAPI]
+    C[Customer<br/>website chat widget<br/>WhatsApp - planned] --> B[Backend - FastAPI]
     B --> Q[(ai_jobs queue)]
     Q --> W[Worker]
     W --> R[Rules: human, health,<br/>complaint, order]
@@ -117,7 +135,10 @@ Rebuild the catalog and knowledge base from source, then scan the tracked files:
 ```bash
 pytest                                   # unit and integration tests (no real LLM calls)
 python -m backend.scripts.scan_secrets   # secrets scan
+cd frontend && npm test                  # widget tests + framing headers (starts its own server)
 ```
+
+`npm run test:unit` needs no server. `npm run test:integration` boots a Next.js server in a temporary copy of the project, so it does not disturb a dev server you already have running.
 
 The live evaluation calls the real model, so use `--limit` and watch the daily cap.
 

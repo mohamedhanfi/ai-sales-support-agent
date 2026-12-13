@@ -159,3 +159,49 @@ def test_complaint_reply_has_no_refund_promise() -> None:
     assert "إيميل" not in text
     assert "موقع" not in text
     assert "website" not in text
+
+
+def test_complaint_broken_product_egyptian_hands_off() -> None:
+    decision = route("المنتج وصل بايظ وعايز أشتكي")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "complaint"
+    assert decision.language == "ar"
+    assert decision.text != ""
+
+
+def test_complaint_missing_item_gulf_hands_off() -> None:
+    decision = route("طلبي وصل ناقص وأنا متضايق جدًا")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "complaint"
+    assert decision.language == "ar"
+    assert decision.text != ""
+
+
+def test_order_status_egyptian_hands_off() -> None:
+    decision = route("فين طلبي؟ عايز أعرف وصل فين")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "needs_authority"
+    assert decision.language == "ar"
+    assert decision.text != ""
+
+
+def test_order_address_change_english_hands_off() -> None:
+    decision = route("I want to change my order address")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "needs_authority"
+    assert decision.language == "en"
+    assert decision.text != ""
+
+
+def test_payment_problem_arabizi_hands_off() -> None:
+    decision = route("fi moshkela fel payment, 3ayez help")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "needs_authority"
+    assert decision.language == "ar"
+    assert decision.text != ""
+
+
+def test_order_lookup_without_order_question_passes() -> None:
+    decision = route("إيه أفضل بروتين للتمرين؟")
+    assert decision.action == "pass"
+    assert decision.handoff_reason is None

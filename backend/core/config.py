@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # Phase 4. Signs the staff session cookie (itsdangerous). No default:
     # auth is disabled with a 503 until the operator sets it.
     session_secret: str | None = None
+    # Empty means "derive from APP_ENV": the cookie is Secure unless APP_ENV is
+    # exactly "development" (where the demo is served over plain http).
+    session_cookie_secure: bool | None = None
 
     # Phase 5 (website chat). Defaults chosen at phase start (SID 7.2).
     chat_max_message_chars: int = 2000
@@ -56,11 +59,15 @@ class Settings(BaseSettings):
     chat_sessions_per_ip_per_hour: int = 10
     widget_allowed_origins: str | None = None
 
+    # Telegram channel. Bot token from @BotFather. Ingress is long polling.
+    telegram_bot_token: str | None = None
+
     @field_validator(
         "auto_resolve_hours",
         "reopen_window_hours",
         "ai_job_max_attempts",
         "knowledge_context_max_chars",
+        "session_cookie_secure",
         mode="before",
     )
     @classmethod

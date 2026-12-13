@@ -12,7 +12,7 @@ ConversationStatus = Literal[
 ]
 SenderType = Literal["customer", "ai", "human", "system"]
 MessageType = Literal["text", "unsupported"]
-MessageStatus = Literal["received", "queued", "sent", "failed"]
+MessageStatus = Literal["received", "queued", "sending", "sent", "failed"]
 HandoffReason = Literal[
     "customer_request",
     "complaint",

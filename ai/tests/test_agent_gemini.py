@@ -260,6 +260,41 @@ def test_gemini_echoes_function_call_thought_signature(session: Session) -> None
     assert model_turn["parts"][0]["thoughtSignature"] == "sig-123"
 
 
+def test_gemini_drops_trailing_model_turns(session: Session) -> None:
+    payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        return httpx.Response(200, json=gemini_text("تم"))
+
+    runner_with(handler).run(
+        [
+            {"role": "system", "content": "SYSTEM RULES"},
+            {"role": "user", "content": "بكام؟"},
+            {"role": "assistant", "content": "سعره 1500 جنيه"},
+            {"role": "assistant", "content": "[Staff] أهلاً بيك"},
+        ],
+        session,
+    )
+
+    # Gemini answers 400 when contents end with a model turn.
+    roles = [content["role"] for content in payloads[0]["contents"]]
+    assert roles == ["user"]
+
+
+def test_gemini_keeps_user_turn_after_model_history(session: Session) -> None:
+    contents, system_instruction = GeminiRunner._to_gemini_contents(
+        [
+            {"role": "system", "content": "RULES"},
+            {"role": "assistant", "content": "رد قديم"},
+            {"role": "user", "content": "سؤال جديد"},
+            {"role": "assistant", "content": "رد الموظف"},
+        ]
+    )
+    assert system_instruction == "RULES"
+    assert [content["role"] for content in contents] == ["model", "user"]
+
+
 def test_gemini_reports_unknown_tool_to_the_model(session: Session) -> None:
     calls = iter(
         [

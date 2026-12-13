@@ -1,4 +1,4 @@
-export type Channel = "whatsapp" | "website";
+export type Channel = "whatsapp" | "website" | "telegram";
 
 export type ConversationStatus =
   | "AI_HANDLING"
@@ -20,11 +20,20 @@ export type HandoffReason =
 
 export type SenderType = "customer" | "ai" | "human" | "system";
 
+export type MessageStatus =
+  | "received"
+  | "queued"
+  | "sending"
+  | "sent"
+  | "failed";
+
 export interface Message {
   id: string;
   sender: SenderType;
   text: string;
   at: string;
+  status?: MessageStatus;
+  deliveryError?: string | null;
   sources?: string[];
 }
 
@@ -107,6 +116,7 @@ export const REASON_LABEL: Record<HandoffReason, string> = {
 export const CHANNEL_LABEL: Record<Channel, string> = {
   whatsapp: "واتساب",
   website: "الموقع",
+  telegram: "تليجرام",
 };
 
 export const STATUS_FILTERS: { value: ConversationStatus | "all"; label: string }[] =

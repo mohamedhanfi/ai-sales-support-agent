@@ -218,19 +218,66 @@ export function sendHumanReply(id: number, text: string): Promise<any> {
 }
 
 export type ChatSession = { session_token: string; conversation_id: number };
-export type ChatMessage = { id: number; sender_type: string; content: string; created_at: string };
-export type ChatPoll = { status: string; messages: ChatMessage[] };
+export type ChatMessage = {
+  id: number;
+  sender_type: string;
+  content: string;
+  created_at: string;
+  /** Set only when the server started a new conversation (token expired). */
+  session_token?: string | null;
+};
+export type ChatPoll = {
+  status: string;
+  /** Resolved past the reopen window: rotate to a new conversation now. */
+  expired: boolean;
+  messages: ChatMessage[];
+};
+
+/** Chat errors carry the HTTP status so the widget can renew an expired token. */
+export class ChatApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ChatApiError";
+    this.status = status;
+  }
+}
+
+async function chatFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, { ...init, cache: "no-store" });
+  if (!response.ok) {
+    let detail = `request failed ${response.status}`;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      // Keep the generic status message when the body is not JSON.
+    }
+    throw new ChatApiError(response.status, detail);
+  }
+  if (response.status === 204) return null as T;
+  return (await response.json()) as T;
+}
 
 export async function createChatSession(displayName?: string): Promise<ChatSession> {
-  return postJson("/api/chat/sessions", { display_name: displayName ?? null });
+  return chatFetch<ChatSession>("/api/chat/sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ display_name: displayName ?? null }),
+  });
 }
 
 export async function sendChatMessage(token: string, content: string): Promise<ChatMessage> {
-  return postJson(`/api/chat/sessions/${token}/messages`, { content });
+  return chatFetch<ChatMessage>("/api/chat/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Chat-Token": token },
+    body: JSON.stringify({ content }),
+  });
 }
 
 export async function pollChatMessages(token: string, since = 0): Promise<ChatPoll> {
-  const response = await fetch(`${API_URL}/api/chat/sessions/${token}/messages?since=${since}`);
-  if (!response.ok) throw new Error(`request failed ${response.status}`);
-  return response.json();
+  return chatFetch<ChatPoll>(`/api/chat/messages?since=${since}`, {
+    headers: { "X-Chat-Token": token },
+  });
 }

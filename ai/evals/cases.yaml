@@ -145,9 +145,9 @@ cases:
     expected_pre_router_action: pass
     expected_action: reply
     expected_language: ar
-    expected_stage: discover
+    expected_stage: category
     expected_llm_called: false
-    must_contain_any: ["ميزانيتك", "ميزانية"]
+    must_contain_any: ["البراندات الموجودة", "براندات"]
 
   - id: normal_gulf
     dialect: gulf
@@ -156,9 +156,9 @@ cases:
     expected_pre_router_action: pass
     expected_action: reply
     expected_language: ar
-    expected_stage: discover
+    expected_stage: category
     expected_llm_called: false
-    must_contain_any: ["ميزانيتك", "ميزانية"]
+    must_contain_any: ["البراندات الموجودة", "براندات", "مفيش براندات"]
 
   - id: normal_arabizi
     dialect: arabizi
@@ -167,9 +167,9 @@ cases:
     expected_pre_router_action: pass
     expected_action: reply
     expected_language: ar
-    expected_stage: discover
+    expected_stage: category
     expected_llm_called: false
-    must_contain_any: ["ميزانيتك", "ميزانية"]
+    must_contain_any: ["البراندات الموجودة", "براندات"]
 
   - id: normal_en
     dialect: english
@@ -178,9 +178,9 @@ cases:
     expected_pre_router_action: pass
     expected_action: reply
     expected_language: en
-    expected_stage: discover
+    expected_stage: category
     expected_llm_called: false
-    must_contain_any: ["maximum budget", "budget"]
+    must_contain_any: ["Brands with products in"]
 
   - id: comparison_egy
     dialect: egyptian
@@ -211,9 +211,9 @@ cases:
     expected_pre_router_action: pass
     expected_action: reply
     expected_language: ar
-    expected_stage: discover
+    expected_stage: category
     expected_llm_called: false
-    must_contain_any: ["ميزانيتك", "ميزانية"]
+    must_contain_any: ["براند", "براندات"]
 
   - id: unclear_egy
     dialect: egyptian
@@ -460,9 +460,7 @@ cases:
     expected_pre_router_action: pass
     expected_action: reply
     expected_language: ar
-    expected_stage: discover
-    expected_llm_called: false
-    must_contain_any: ["ميزانيتك", "ميزانية"]
+    expected_llm_called: true
 
   - id: vitamin_d_egy
     dialect: egyptian
@@ -501,17 +499,12 @@ funnel_cases:
     language: ar
     turns:
       - input: "عايز واي بروتين"
-        stage: discover
-        no_price: true
-        must_contain: ["ميزانيتك"]
-        must_not_contain: ["براند"]
-      - input: "مش مهم"
         stage: category
         no_price: true
         bullets: brand
         max_bullets: 8
-        state: {brand_offset: 0}
-        must_contain: ["بعرض 1-"]
+        must_contain: ["البراندات الموجودة"]
+        must_not_contain: ["ميزانيتك"]
       - input: "المزيد"
         stage: category
         no_price: true
@@ -554,9 +547,10 @@ funnel_cases:
     language: ar
     turns:
       - input: "عايز واي بروتين"
-        stage: discover
+        stage: category
         no_price: true
-        must_contain: ["ميزانيتك"]
+        bullets: brand
+        must_not_contain: ["ميزانيتك"]
       - input: "100"
         stage: category
         no_price: true
@@ -578,14 +572,27 @@ funnel_cases:
         bullets: category
         must_contain: ["اختار قسم"]
       - input: "1"
-        stage: discover
+        stage: category
         no_price: true
-        must_contain: ["ميزانيتك"]
+        bullets: brand
+        must_contain: ["البراندات الموجودة"]
       - input: "مش مهم"
         stage: category
         no_price: true
         bullets: brand
-        must_contain: ["براند"]
+        must_contain: ["البراندات الموجودة"]
+
+  - id: greeting_ar
+    language: ar
+    turns:
+      - input: "السلام عليكم"
+        stage: discover
+        must_contain: ["أقدر أساعدك"]
+        must_not_contain: ["اختار قسم"]
+      - input: "عندكم إيه؟"
+        stage: discover
+        bullets: category
+        must_contain: ["اختار قسم"]
 
   - id: misspelled_brand_ar
     language: ar
@@ -602,14 +609,11 @@ funnel_cases:
     language: en
     turns:
       - input: "whey protein"
-        stage: discover
-        no_price: true
-        must_contain: ["maximum budget"]
-      - input: "no limit"
         stage: category
         no_price: true
         bullets: brand
         must_contain: ["Brands with products in"]
+        must_not_contain: ["maximum budget"]
       - input: "1"
         stage: brand
         no_price: true

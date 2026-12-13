@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { BoxIcon, ChartIcon, InboxIcon } from "@/components/icons";
+import { HandoffToast } from "@/components/HandoffToast";
+import { BellIcon, BellOffIcon, BoxIcon, ChartIcon, InboxIcon } from "@/components/icons";
 import { logout } from "@/lib/api";
+import { playHandoffBeep } from "@/lib/alert-sound";
 import { useAttention } from "@/lib/attention-context";
 import { demoStore, demoUser } from "@/lib/demo-data";
 
@@ -17,8 +19,58 @@ const navigation = [
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { count: attentionCount } = useAttention();
+  const { count: attentionCount, alert, dismissAlert } = useAttention();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [alertsEnabled, setAlertsEnabled] = useState(true);
+  const lastAlertAt = useRef(0);
+
+  useEffect(() => {
+    try {
+      setAlertsEnabled(localStorage.getItem("handoff-alerts") !== "0");
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
+
+  const toggleAlerts = () => {
+    const next = !alertsEnabled;
+    setAlertsEnabled(next);
+    try {
+      localStorage.setItem("handoff-alerts", next ? "1" : "0");
+    } catch {
+      /* storage unavailable */
+    }
+    // Permission must be requested from a user gesture.
+    if (
+      next &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "default"
+    ) {
+      void Notification.requestPermission();
+    }
+  };
+
+  useEffect(() => {
+    if (!alert || alert.at === lastAlertAt.current) return;
+    lastAlertAt.current = alert.at;
+    if (!alertsEnabled) return;
+    playHandoffBeep();
+    if (
+      document.visibilityState === "hidden" &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted"
+    ) {
+      const notification = new Notification("محادثة تحتاج تدخل", {
+        body: alert.preview
+          ? `${alert.customerName}: ${alert.preview}`
+          : alert.customerName,
+      });
+      notification.onclick = () => {
+        window.focus();
+        notification.close();
+      };
+    }
+  }, [alert, alertsEnabled]);
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -93,6 +145,24 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </p>
           <button
             type="button"
+            onClick={toggleAlerts}
+            aria-pressed={alertsEnabled}
+            className="mt-3 flex w-full items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5 text-[12px] text-ink transition-colors hover:bg-bg"
+          >
+            <span className="flex items-center gap-2">
+              {alertsEnabled ? (
+                <BellIcon className="size-4" />
+              ) : (
+                <BellOffIcon className="size-4" />
+              )}
+              تنبيهات التدخل
+            </span>
+            <span className={alertsEnabled ? "text-accent" : "text-muted"}>
+              {alertsEnabled ? "مفعّلة" : "متوقفة"}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={handleLogout}
             disabled={loggingOut}
             className="mt-3 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] text-ink transition-colors hover:bg-bg disabled:opacity-60"
@@ -108,11 +178,28 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             <p className="truncate text-sm font-semibold">{demoStore.name}</p>
             <p className="text-[11px] text-muted">بيانات تجريبية</p>
           </div>
-          {attentionCount > 0 && (
-            <span className="ms-auto rounded-full bg-bad px-2 py-0.5 text-[11px] font-medium text-white">
-              {attentionCount} تحتاج تدخل
-            </span>
-          )}
+          <div className="ms-auto flex shrink-0 items-center gap-2">
+            {attentionCount > 0 && (
+              <span className="rounded-full bg-bad px-2 py-0.5 text-[11px] font-medium text-white">
+                {attentionCount} تحتاج تدخل
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={toggleAlerts}
+              aria-pressed={alertsEnabled}
+              aria-label="تنبيهات التدخل"
+              className={`rounded-lg border border-line p-1.5 transition-colors hover:bg-bg ${
+                alertsEnabled ? "text-accent" : "text-muted"
+              }`}
+            >
+              {alertsEnabled ? (
+                <BellIcon className="size-4" />
+              ) : (
+                <BellOffIcon className="size-4" />
+              )}
+            </button>
+          </div>
         </header>
 
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -146,6 +233,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
       </div>
+
+      {alert && alertsEnabled && (
+        <HandoffToast alert={alert} onClose={dismissAlert} />
+      )}
     </div>
   );
 }

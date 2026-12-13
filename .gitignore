@@ -40,6 +40,8 @@ out/
 npm-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+# Throwaway project copies made by the framing-header tests
+frontend/.framing-*
 
 # OS / editor
 .DS_Store

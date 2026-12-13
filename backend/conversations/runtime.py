@@ -39,6 +39,12 @@ PHASE3_OPENROUTER_REQUIREMENTS = (
     ("OPENROUTER_MODEL", "openrouter_model"),
 )
 
+# Phase 3 SovereignEG values (OpenAI-compatible; Egypt-hosted).
+PHASE3_SOVEREIGNEG_REQUIREMENTS = (
+    ("SOVEREIGNEG_API_KEY", "sovereigneg_api_key"),
+    ("SOVEREIGNEG_MODEL", "sovereigneg_model"),
+)
+
 # Phase 3 Google Gemini values.
 PHASE3_GEMINI_REQUIREMENTS = (
     ("GEMINI_API_KEY", "gemini_api_key"),
@@ -78,6 +84,10 @@ def missing_worker_settings(
         for name, attribute in PHASE3_GEMINI_REQUIREMENTS:
             if getattr(ai_values, attribute, None) in (None, ""):
                 missing.append(name)
+    elif provider == "sovereigneg":
+        for name, attribute in PHASE3_SOVEREIGNEG_REQUIREMENTS:
+            if getattr(ai_values, attribute, None) in (None, ""):
+                missing.append(name)
     else:
         for name, attribute in PHASE3_OPENROUTER_REQUIREMENTS:
             if getattr(ai_values, attribute, None) in (None, ""):
@@ -101,7 +111,8 @@ def startup_maintenance(
 
     * stuck ``processing`` jobs return to ``pending`` (or ``failed`` when they
       exhausted ``AI_JOB_MAX_ATTEMPTS``);
-    * queued WhatsApp messages left by a restart become ``failed``.
+    * unfinished external-channel messages (Telegram/WhatsApp) left by a
+      restart become ``failed`` so staff can see them in the Inbox.
     """
 
     active = backend or backend_settings
@@ -119,6 +130,7 @@ __all__ = [
     "PHASE2_REQUIREMENTS",
     "PHASE3_SHARED_REQUIREMENTS",
     "PHASE3_OPENROUTER_REQUIREMENTS",
+    "PHASE3_SOVEREIGNEG_REQUIREMENTS",
     "PHASE3_GEMINI_REQUIREMENTS",
     "WorkerReadiness",
     "check_worker_readiness",

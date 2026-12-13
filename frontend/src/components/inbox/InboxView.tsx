@@ -16,6 +16,7 @@ import {
   sendHumanReply as apiSend,
 } from "@/lib/api";
 import { useAttention } from "@/lib/attention-context";
+import { CHANNEL_LABEL } from "@/lib/types";
 import type {
   Conversation,
   ConversationStatus,
@@ -87,6 +88,8 @@ function toMessage(m: BackendMessage): Message {
     sender: m.sender_type as Message["sender"],
     text: m.content ?? "",
     at: fmtDate(m.created_at),
+    status: m.message_status as Message["status"],
+    deliveryError: m.delivery_error,
   };
 }
 
@@ -98,7 +101,8 @@ function toConversation(
     id: c.id,
     customerName: c.customer_name ?? `عميل ${c.id}`,
     channel: c.channel as Conversation["channel"],
-    customerRef: c.channel === "whatsapp" ? "واتساب" : "الموقع",
+    customerRef:
+      CHANNEL_LABEL[c.channel as Conversation["channel"]] ?? "الموقع",
     status: c.status as Conversation["status"],
     priority: (c.priority ?? "NORMAL") as Priority,
     handoffReason: (c.handoff_reason ?? null) as HandoffReason | null,

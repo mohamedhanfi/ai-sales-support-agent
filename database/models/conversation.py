@@ -20,7 +20,7 @@ from database.models.base import Base, utcnow
 STATES = ("AI_HANDLING", "NEEDS_ATTENTION", "HUMAN_HANDLING", "RESOLVED")
 
 # Valid channels (SID 7.1).
-CHANNELS = ("website", "whatsapp")
+CHANNELS = ("website", "whatsapp", "telegram")
 
 # Valid conversation priorities (SID 4.3).
 PRIORITIES = ("URGENT", "MEDIUM", "NORMAL")
@@ -36,7 +36,7 @@ class Conversation(Base):
             name="ck_conversations_status",
         ),
         CheckConstraint(
-            "channel IN ('website', 'whatsapp')",
+            "channel IN ('website', 'whatsapp', 'telegram')",
             name="ck_conversations_channel",
         ),
         CheckConstraint(

@@ -24,9 +24,9 @@ from ai.render import (
     BRAND_PAGE_SIZE,
     PRODUCT_PAGE_SIZE,
     brand_list,
-    budget_question,
     details_reply,
     discover_question,
+    greeting_reply,
     not_found,
     product_list,
     start_over,
@@ -456,8 +456,8 @@ def parse_budget(text: str) -> Decimal | None:
 
 def _is_budget_decline(text: str) -> bool:
     normalized = normalize(text)
-    return any(normalize(phrase) in normalized for phrase in BUDGET_DECLINE) or any(
-        normalize(phrase) in normalized for phrase in UNKNOWN
+    return _matches_phrase(normalized, BUDGET_DECLINE) or _matches_phrase(
+        normalized, UNKNOWN
     )
 
 
@@ -540,22 +540,6 @@ def _category_name(session: Session, category_key: str) -> tuple[str, str]:
     return category.name, category.name_ar
 
 
-def _ask_budget(
-    session: Session,
-    state: FunnelState,
-    language: Language,
-) -> FunnelTurn:
-    english, arabic = _category_name(session, state.category_key or "")
-    state.stage = "discover"
-    state.last_options = [{"kind": "budget"}]
-    return FunnelTurn(
-        reply=budget_question(language, arabic if language == "ar" else english),
-        state=state,
-        stage="discover",
-        language=language,
-    )
-
-
 def _discover(
     session: Session,
     state: FunnelState,
@@ -587,7 +571,8 @@ def _discover(
         if option is not None:
             state.category_key = str(option["key"])
             state.last_options = []
-            return _ask_budget(session, state, language)
+            state.stage = "category"
+            return _category_stage(session, state, "", language)
 
     if any(normalize(word) == normalized for word in UNKNOWN):
         return None
@@ -623,24 +608,32 @@ def _discover(
         state.category_key = category_key
         state.goal = goal or state.goal
         state.subtype = subtype
+        # Budget is optional: it only narrows the list when the customer states
+        # one. Naming a category goes straight to its brands.
         if budget is not None:
             state.budget_max = float(budget)
-            state.stage = "category"
-            return _category_stage(session, state, "", language)
-        return _ask_budget(session, state, language)
+        state.stage = "category"
+        return _category_stage(session, state, "", language)
 
     if budget is not None and state.category_key is not None:
         state.budget_max = float(budget)
         state.stage = "category"
         return _category_stage(session, state, "", language)
 
-    # A greeting, an open "what do you sell" turn or an empty turn shows the
-    # menu. Any other text the funnel cannot map to a stage action goes to the
-    # agent instead of re-printing the same menu (SID 5.2): a repeated list
-    # looks like a dead bot.
-    if normalized and not (
-        _is_greeting(normalized) or _is_discovery_prompt(normalized)
-    ):
+    # A greeting gets a short welcome, not the whole menu.
+    if normalized and _is_greeting(normalized):
+        state.last_options = []
+        return FunnelTurn(
+            reply=greeting_reply(language),
+            state=state,
+            stage="discover",
+            language=language,
+        )
+
+    # An open "what do you sell" turn (or an empty turn) shows the menu.
+    # Any other text the funnel cannot map to a stage action goes to the agent
+    # instead of re-printing the same menu (SID 5.2).
+    if normalized and not _is_discovery_prompt(normalized):
         return None
 
     categories = list_categories(session)
@@ -702,6 +695,10 @@ def _category_stage(
     if budget is not None:
         state.budget_max = float(budget)
         state.brand_offset = 0
+    elif _is_budget_decline(text):
+        # "no limit" / "مش مهم" only clears the optional filter.
+        state.budget_max = None
+        state.brand_offset = 0
 
     brands = list_brands(
         session,
@@ -728,7 +725,13 @@ def _category_stage(
         state.product_offset = 0
         return _brand_stage(session, state, "", language)
 
-    if budget is not None or _is_more(text) or _is_back(text) or not text.strip():
+    if (
+        budget is not None
+        or _is_more(text)
+        or _is_back(text)
+        or _is_budget_decline(text)
+        or not text.strip()
+    ):
         return _render_brands(session, state, brands, category_name, language)
     return None
 
@@ -802,6 +805,9 @@ def _brand_stage(
     budget = _budget_from_text(text)
     if budget is not None:
         state.budget_max = float(budget)
+        state.product_offset = 0
+    elif _is_budget_decline(text):
+        state.budget_max = None
         state.product_offset = 0
 
     brand_name = next(
@@ -878,6 +884,7 @@ def _brand_stage(
         or _is_more(text)
         or not text.strip()
         or _is_back(text)
+        or _is_budget_decline(text)
     ):
         return FunnelTurn(
             reply=product_list(

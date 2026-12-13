@@ -2,11 +2,13 @@
 
 The importer reads the approved structured files in ``Data/source`` and upserts
 them. Placeholder values are nulled, whitespace is normalized, and the
-context-size cap is enforced. It refuses to run when
-``KNOWLEDGE_CONTEXT_MAX_CHARS`` is missing and refuses to write when the active
-knowledge block is larger than that cap. The repository is private, so the
-approved source files are tracked; raw exports and backups stay untracked under
-``Data/private``.
+context-size cap is enforced. Records that are no longer in the files are
+retired (deactivated) so the files stay the single source of truth, and a
+renamed title or reworded question never leaves a stale answer active. It
+refuses to run when ``KNOWLEDGE_CONTEXT_MAX_CHARS`` is missing and refuses to
+write when the active knowledge block is larger than that cap. The repository is
+private, so the approved source files are tracked; raw exports and backups stay
+untracked under ``Data/private``.
 """
 
 from __future__ import annotations
@@ -45,18 +47,22 @@ class KnowledgeTotals:
     policies_imported: int = 0
     policies_updated: int = 0
     policies_unchanged: int = 0
+    policies_retired: int = 0
     faqs_imported: int = 0
     faqs_updated: int = 0
     faqs_unchanged: int = 0
+    faqs_retired: int = 0
 
     def to_dict(self) -> dict[str, int]:
         return {
             "policies_imported": self.policies_imported,
             "policies_updated": self.policies_updated,
             "policies_unchanged": self.policies_unchanged,
+            "policies_retired": self.policies_retired,
             "faqs_imported": self.faqs_imported,
             "faqs_updated": self.faqs_updated,
             "faqs_unchanged": self.faqs_unchanged,
+            "faqs_retired": self.faqs_retired,
         }
 
 
@@ -190,8 +196,16 @@ def import_knowledge(
     *,
     max_chars: int | None,
     dry_run: bool = False,
+    retire_policies: bool = False,
+    retire_faqs: bool = False,
 ) -> KnowledgeReport:
-    """Validate and upsert policies/FAQs. The caller owns the transaction."""
+    """Validate and upsert policies/FAQs. The caller owns the transaction.
+
+    ``retire_policies`` / ``retire_faqs`` deactivate records that are active in
+    the database but no longer present in the source file. The files are the
+    single source of truth, so a renamed title or reworded question must not
+    leave a stale, still-active answer behind.
+    """
 
     if max_chars is None or max_chars <= 0:
         raise KnowledgeImportError(
@@ -274,6 +288,28 @@ def import_knowledge(
                 existing.category = category
                 existing.is_active = True
 
+    if retire_policies:
+        keep = {(_text(p, "policy_type").lower(), _text(p, "title")) for p in policies}
+        for stale in session.scalars(
+            select(StorePolicy).where(StorePolicy.is_active.is_(True))
+        ).all():
+            if (stale.policy_type, stale.title) in keep:
+                continue
+            report.totals.policies_retired += 1
+            if not dry_run:
+                stale.is_active = False
+
+    if retire_faqs:
+        keep_questions = {_text(f, "question") for f in faqs}
+        for stale in session.scalars(
+            select(Faq).where(Faq.is_active.is_(True))
+        ).all():
+            if stale.question in keep_questions:
+                continue
+            report.totals.faqs_retired += 1
+            if not dry_run:
+                stale.is_active = False
+
     return report
 
 
@@ -291,7 +327,13 @@ def import_knowledge_files(
     policies = load_policies(policies_path) if policies_path else []
     faqs = load_faqs(faqs_path) if faqs_path else []
     report = import_knowledge(
-        session, policies, faqs, max_chars=max_chars, dry_run=dry_run
+        session,
+        policies,
+        faqs,
+        max_chars=max_chars,
+        dry_run=dry_run,
+        retire_policies=policies_path is not None,
+        retire_faqs=faqs_path is not None,
     )
     report.policies_path = str(policies_path) if policies_path else None
     report.faqs_path = str(faqs_path) if faqs_path else None
@@ -308,9 +350,12 @@ def report_as_text(report: KnowledgeReport) -> str:
         "",
         f"policies imported={totals.policies_imported} "
         f"updated={totals.policies_updated} "
-        f"unchanged={totals.policies_unchanged}",
+        f"unchanged={totals.policies_unchanged} "
+        f"retired={totals.policies_retired}",
         f"faqs imported={totals.faqs_imported} "
-        f"updated={totals.faqs_updated} unchanged={totals.faqs_unchanged}",
+        f"updated={totals.faqs_updated} "
+        f"unchanged={totals.faqs_unchanged} "
+        f"retired={totals.faqs_retired}",
     ]
     if report.issues:
         lines.append("")

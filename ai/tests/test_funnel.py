@@ -110,12 +110,12 @@ def turn(catalog: Session, text: str, state: FunnelState | None = None, language
     return result
 
 
-def budget_prompt_state(catalog: Session) -> FunnelState:
+def category_state(catalog: Session) -> FunnelState:
     return turn(catalog, "عايز واي بروتين").state
 
 
 def branded_state(catalog: Session) -> FunnelState:
-    return turn(catalog, "3000", budget_prompt_state(catalog)).state
+    return turn(catalog, "3000", category_state(catalog)).state
 
 
 def brand_products_state(
@@ -125,18 +125,22 @@ def brand_products_state(
     return turn(catalog, brand_label, state).state
 
 
-def test_named_category_asks_one_budget_question(catalog: Session) -> None:
+def test_named_category_shows_brands_without_asking_budget(
+    catalog: Session,
+) -> None:
     result = turn(catalog, "عايز واي بروتين")
 
-    assert result.state.stage == "discover"
+    assert result.state.stage == "category"
     assert result.state.category_key == "whey_protein"
-    assert result.state.last_options == [{"kind": "budget"}]
-    assert "ميزانيتك" in result.reply
-    assert "براند" not in result.reply
+    assert result.state.budget_max is None
+    assert result.state.last_options[0]["kind"] == "brand"
+    assert "البراندات الموجودة" in result.reply
+    assert "ميزانيتك" not in result.reply
+    assert "EGP" not in result.reply
 
 
 def test_budget_filters_brands_and_shows_no_prices(catalog: Session) -> None:
-    result = turn(catalog, "3000", budget_prompt_state(catalog))
+    result = turn(catalog, "3000", category_state(catalog))
 
     assert result.state.stage == "category"
     labels = [str(option["label"]) for option in result.state.last_options]
@@ -148,7 +152,7 @@ def test_budget_filters_brands_and_shows_no_prices(catalog: Session) -> None:
 
 
 def test_brand_pagination(catalog: Session) -> None:
-    first = turn(catalog, "3000", budget_prompt_state(catalog))
+    first = turn(catalog, "3000", category_state(catalog))
     first_labels = [str(option["label"]) for option in first.state.last_options]
 
     second = turn(catalog, "المزيد", first.state)
@@ -170,7 +174,7 @@ def test_brand_selection_lists_products_without_prices(catalog: Session) -> None
     assert result.state.last_options[0]["kind"] == "product"
     assert "منتجات ماسل ادد" in result.reply
     assert "بعرض 1-5 من 7 منتج" in result.reply
-    assert "2,000" not in result.reply
+    assert "EGP" not in result.reply
 
 
 def test_budget_limits_products_inside_a_brand(catalog: Session) -> None:
@@ -280,11 +284,21 @@ def test_unmapped_free_text_at_discovery_goes_to_the_llm(
     )
 
 
-def test_greeting_at_discovery_shows_the_menu(catalog: Session) -> None:
+def test_greeting_gets_a_short_welcome(catalog: Session) -> None:
     greeting = turn(catalog, "السلام عليكم", FunnelState())
 
     assert greeting.state.stage == "discover"
-    assert "اختار قسم" in greeting.reply
+    assert "أقدر أساعدك إزاي" in greeting.reply
+    assert "اختار قسم" not in greeting.reply
+    assert greeting.state.last_options == []
+
+
+def test_english_greeting_gets_a_short_welcome(catalog: Session) -> None:
+    greeting = turn(catalog, "hello", FunnelState(), "en")
+
+    assert greeting.state.stage == "discover"
+    assert "How can I help" in greeting.reply
+    assert "Pick a category" not in greeting.reply
 
 
 @pytest.mark.parametrize(
@@ -327,19 +341,21 @@ def test_misspelled_brand_alias_selects_the_brand(catalog: Session) -> None:
     assert "منتجات ماسل ادد" in result.reply
 
 
-def test_category_list_selection_and_budget_decline(catalog: Session) -> None:
+def test_category_list_selection_shows_brands_and_budget_decline(
+    catalog: Session,
+) -> None:
     listed = turn(catalog, "")
     assert listed.state.stage == "discover"
     assert listed.state.last_options[0]["kind"] == "category"
 
     picked = turn(catalog, "1", listed.state)
     assert picked.state.category_key == "whey_protein"
-    assert "ميزانيتك" in picked.reply
+    assert "البراندات الموجودة" in picked.reply
 
     declined = turn(catalog, "مش مهم", picked.state)
     assert declined.state.stage == "category"
     assert declined.state.budget_max is None
-    assert "براند" in declined.reply
+    assert "البراندات الموجودة" in declined.reply
 
 
 def test_goal_expression_selects_a_category(catalog: Session) -> None:
@@ -347,13 +363,17 @@ def test_goal_expression_selects_a_category(catalog: Session) -> None:
 
     assert result.state.category_key == "mass_gainer"
     assert result.state.goal == "bulking"
-    assert "ميزانيتك" in result.reply
+    assert result.state.stage == "category"
+    # The synthetic catalog has no mass-gainer products; the funnel must say
+    # so instead of inventing brands or re-asking for a budget.
+    assert "مفيش براندات" in result.reply
 
 
 def test_english_templates(catalog: Session) -> None:
     result = resolve(catalog, "whey protein", FunnelState(), "en")
     assert result is not None
-    assert "What is your maximum budget" in result.reply or "maximum budget" in result.reply
+    assert "Brands with products in" in result.reply
+    assert "maximum budget" not in result.reply
 
     state = turn(catalog, "3000", result.state, "en").state
     brands = turn(catalog, "DemoLab", state, "en")

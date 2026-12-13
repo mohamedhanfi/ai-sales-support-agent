@@ -142,6 +142,40 @@ def test_price_quoted_for_the_wrong_named_product_is_blocked() -> None:
     assert check_reply("كرياتين سعره 1500 جنيه", prices).ok
 
 
+def test_shortened_product_name_keeps_its_price_grounded() -> None:
+    # The model abbreviated "كرياتين بلاتنيوم مونوهيدرات" to "كرياتين بلاتنيوم".
+    prices = [
+        named("375", "كرياتين HCL شالنجر", product_id=22, variant_id=25),
+        named("2200", "كرياتين بلاتنيوم مونوهيدرات", product_id=27, variant_id=30),
+    ]
+
+    text = (
+        "أسعار الكرياتين بتبدأ من 375 جنيه (كرياتين HCL شالنجر) "
+        "وبتوصل لحد 2200 جنيه (كرياتين بلاتنيوم)."
+    )
+
+    assert check_reply(text, prices).ok
+
+
+def test_shortened_name_still_catches_a_swapped_price() -> None:
+    prices = [
+        named("375", "كرياتين HCL شالنجر", product_id=22, variant_id=25),
+        named("2200", "كرياتين بلاتنيوم مونوهيدرات", product_id=27, variant_id=30),
+    ]
+
+    assert not check_reply("كرياتين بلاتنيوم سعره 375 جنيه", prices).ok
+
+
+def test_ambiguous_shortened_name_falls_back_to_grounding() -> None:
+    # Two priced names share the prefix, so it cannot identify one product.
+    prices = [
+        named("375", "كرياتين مونوهيدرات شالنجر", product_id=1, variant_id=1),
+        named("590", "كرياتين مونوهيدرات تراكتور", product_id=2, variant_id=2),
+    ]
+
+    assert check_reply("كرياتين مونوهيدرات سعره 590 جنيه", prices).ok
+
+
 def test_association_is_per_line() -> None:
     prices = [
         named("1000", "واي بروتين", product_id=1, variant_id=1),
