@@ -5,9 +5,18 @@ import { SearchIcon } from "@/components/icons";
 import {
   CHANNEL_LABEL,
   STATUS_FILTERS,
+  type Channel,
   type Conversation,
   type ConversationStatus,
 } from "@/lib/types";
+import { formatDateTime, formatRelative } from "@/lib/time";
+
+const CHANNEL_FILTERS: { value: Channel | "all"; label: string }[] = [
+  { value: "all", label: "كل القنوات" },
+  { value: "website", label: "الموقع" },
+  { value: "telegram", label: "تليجرام" },
+  { value: "whatsapp", label: "واتساب" },
+];
 
 interface ConversationListProps {
   conversations: Conversation[];
@@ -17,6 +26,10 @@ interface ConversationListProps {
   onQueryChange: (value: string) => void;
   filter: ConversationStatus | "all";
   onFilterChange: (value: ConversationStatus | "all") => void;
+  channelFilter: Channel | "all";
+  onChannelFilterChange: (value: Channel | "all") => void;
+  urgentOnly: boolean;
+  onUrgentOnlyChange: (value: boolean) => void;
   loading: boolean;
   attentionCount: number;
   apiStatus: "checking" | "online" | "offline";
@@ -32,6 +45,10 @@ export function ConversationList({
   onQueryChange,
   filter,
   onFilterChange,
+  channelFilter,
+  onChannelFilterChange,
+  urgentOnly,
+  onUrgentOnlyChange,
   loading,
   attentionCount,
   apiStatus,
@@ -73,6 +90,39 @@ export function ConversationList({
             );
           })}
         </div>
+
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {CHANNEL_FILTERS.map(({ value, label }) => {
+            const active = channelFilter === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => onChannelFilterChange(value)}
+                aria-pressed={active}
+                className={`rounded-full border px-2.5 py-0.5 text-[12px] transition-colors ${
+                  active
+                    ? "border-ink bg-ink text-bg"
+                    : "border-line text-muted hover:bg-bg"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => onUrgentOnlyChange(!urgentOnly)}
+            aria-pressed={urgentOnly}
+            className={`rounded-full border px-2.5 py-0.5 text-[12px] transition-colors ${
+              urgentOnly
+                ? "border-bad bg-bad text-white"
+                : "border-line text-bad hover:bg-bad-bg"
+            }`}
+          >
+            عاجل فقط
+          </button>
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-16 lg:pb-0">
@@ -91,7 +141,9 @@ export function ConversationList({
           </ul>
         ) : conversations.length === 0 ? (
           <p className="px-4 py-10 text-center text-sm text-muted">
-            مفيش محادثات بالفلتر ده
+            {query.trim()
+              ? "لا نتائج مطابقة للبحث ده"
+              : "مفيش محادثات بالفلتر ده"}
           </p>
         ) : (
           <ul>
@@ -125,8 +177,18 @@ export function ConversationList({
                       <span className="truncate text-sm font-semibold">
                         {conversation.customerName}
                       </span>
-                      <span className="shrink-0 text-[11px] text-muted">
-                        {conversation.updatedAt}
+                      <span
+                        className={`shrink-0 text-[11px] ${
+                          conversation.status === "NEEDS_ATTENTION" &&
+                          conversation.priority === "URGENT"
+                            ? "font-semibold text-bad"
+                            : "text-muted"
+                        }`}
+                        title={formatDateTime(conversation.updatedAt)}
+                      >
+                        {conversation.status === "NEEDS_ATTENTION"
+                          ? `بانتظار الرد ${formatRelative(conversation.updatedAt)}`
+                          : formatRelative(conversation.updatedAt)}
                       </span>
                     </span>
                     <span className="mt-0.5 block truncate text-[13px] text-muted">

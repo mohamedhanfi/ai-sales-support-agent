@@ -83,9 +83,6 @@ export function ContextPane({
         )}
       </div>
 
-      <p className="mt-auto rounded-md bg-warn-bg px-2 py-1 text-[11px] text-warn">
-        المحادثات والردود من الخادم (المنتجات والتحليلات لا تزال تجريبية).
-      </p>
     </aside>
   );
 }

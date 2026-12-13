@@ -7,9 +7,11 @@ import { PriorityBadge, StatusBadge } from "@/components/badges";
 import { ArrowRightIcon, SendIcon } from "@/components/icons";
 import {
   CHANNEL_LABEL,
+  REASON_LABEL,
   type Conversation,
   type Message,
 } from "@/lib/types";
+import { formatClock, formatDateTime } from "@/lib/time";
 
 interface ConversationPaneProps {
   conversation: Conversation | null;
@@ -50,7 +52,9 @@ function MessageRow({ message }: { message: Message }) {
           <p className="whitespace-pre-wrap">{message.text}</p>
         )}
         <p className="mt-1 text-[11px] text-muted">
-          {message.at}
+          <time dateTime={message.at} title={formatDateTime(message.at)}>
+            {formatClock(message.at)}
+          </time>
           {senderLabel ? ` • ${senderLabel}` : ""}
         </p>
         {message.status === "failed" && (
@@ -87,9 +91,27 @@ export function ConversationPane({
   onResolve,
   onSend,
 }: ConversationPaneProps) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => {
+    if (typeof window === "undefined" || !conversation) return "";
+    try {
+      return window.localStorage.getItem(`inbox-draft-${conversation.id}`) ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [armed, setArmed] = useState<"return" | "resolve" | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!conversation) return;
+    const key = `inbox-draft-${conversation.id}`;
+    try {
+      if (draft) window.localStorage.setItem(key, draft);
+      else window.localStorage.removeItem(key);
+    } catch {
+      /* storage unavailable: draft stays in memory only */
+    }
+  }, [draft, conversation]);
 
   useEffect(() => {
     if (!armed) {
@@ -177,6 +199,14 @@ export function ConversationPane({
         {conversation.status === "NEEDS_ATTENTION" && (
           <PriorityBadge priority={conversation.priority} />
         )}
+        {conversation.handoffReason && (
+          <span
+            className="inline-flex items-center rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-medium text-warn"
+            title="سبب تحويل المحادثة لموظف"
+          >
+            {REASON_LABEL[conversation.handoffReason]}
+          </span>
+        )}
 
         <div className="ms-auto flex flex-wrap gap-2">
           {!resolved &&
@@ -240,6 +270,7 @@ export function ConversationPane({
           className="flex items-end gap-2"
         >
           <textarea
+            id="inbox-reply"
             rows={2}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}

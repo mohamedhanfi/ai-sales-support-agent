@@ -18,6 +18,7 @@ import {
 import { useAttention } from "@/lib/attention-context";
 import { CHANNEL_LABEL } from "@/lib/types";
 import type {
+  Channel,
   Conversation,
   ConversationStatus,
   HandoffReason,
@@ -89,23 +90,12 @@ function extractAiSources(aiRuns: BackendAiRun[] | undefined): string[] {
   return out;
 }
 
-function fmtDate(v: string | null | undefined): string {
-  if (!v) return "";
-  const d = new Date(v);
-  if (isNaN(d.getTime())) return v;
-  try {
-    return d.toLocaleString();
-  } catch {
-    return v;
-  }
-}
-
 function toMessage(m: BackendMessage): Message {
   return {
     id: String(m.id),
     sender: m.sender_type as Message["sender"],
     text: m.content ?? "",
-    at: fmtDate(m.created_at),
+    at: m.created_at,
     status: m.message_status as Message["status"],
     deliveryError: m.delivery_error,
   };
@@ -125,7 +115,7 @@ function toConversation(
     priority: (c.priority ?? "NORMAL") as Priority,
     handoffReason: (c.handoff_reason ?? null) as HandoffReason | null,
     assignee: c.assigned_user_id ? String(c.assigned_user_id) : null,
-    updatedAt: fmtDate(c.updated_at),
+    updatedAt: c.updated_at,
     withinServiceWindow: true,
     messages: messages.map(toMessage),
     lastMessagePreview: c.last_message_preview,
@@ -137,8 +127,16 @@ export function InboxView() {
 
   const msgStore = useRef<Map<number, BackendMessage[]>>(new Map());
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  // Deep link: /inbox?conversation=<id> opens that conversation (used by the
+  // analytics blocked-replies list).
+  const [selectedId, setSelectedId] = useState<number | null>(() => {
+    if (typeof window === "undefined") return null;
+    const id = Number(new URLSearchParams(window.location.search).get("conversation"));
+    return Number.isInteger(id) && id > 0 ? id : null;
+  });
   const [filter, setFilter] = useState<ConversationStatus | "all">("all");
+  const [channelFilter, setChannelFilter] = useState<Channel | "all">("all");
+  const [urgentOnly, setUrgentOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">(
@@ -268,6 +266,18 @@ export function InboxView() {
     const term = query.trim().toLowerCase();
     return conversations.filter((conversation) => {
       if (filter !== "all" && conversation.status !== filter) return false;
+      if (channelFilter !== "all" && conversation.channel !== channelFilter) {
+        return false;
+      }
+      if (
+        urgentOnly &&
+        !(
+          conversation.status === "NEEDS_ATTENTION" &&
+          conversation.priority === "URGENT"
+        )
+      ) {
+        return false;
+      }
       if (!term) return true;
       const haystack =
         conversation.customerName +
@@ -277,7 +287,44 @@ export function InboxView() {
         (conversation.lastMessagePreview ?? "");
       return haystack.toLowerCase().includes(term);
     });
-  }, [conversations, filter, query]);
+  }, [conversations, filter, channelFilter, urgentOnly, query]);
+
+  // Keyboard shortcuts: j/k or arrows move in the list, r focuses the reply.
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const move = (delta: number) => {
+        if (visibleConversations.length === 0) return;
+        const index = visibleConversations.findIndex(
+          (c) => c.id === selectedId,
+        );
+        const nextIndex =
+          index < 0
+            ? 0
+            : Math.min(
+                visibleConversations.length - 1,
+                Math.max(0, index + delta),
+              );
+        setSelectedId(visibleConversations[nextIndex].id);
+      };
+      if (event.key === "ArrowDown" || event.key === "j") move(1);
+      else if (event.key === "ArrowUp" || event.key === "k") move(-1);
+      else if (event.key === "r") {
+        document.getElementById("inbox-reply")?.focus();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [visibleConversations, selectedId]);
 
   const selected =
     conversations.find((c) => c.id === selectedId) ?? null;
@@ -351,6 +398,10 @@ export function InboxView() {
           onQueryChange={setQuery}
           filter={filter}
           onFilterChange={setFilter}
+          channelFilter={channelFilter}
+          onChannelFilterChange={setChannelFilter}
+          urgentOnly={urgentOnly}
+          onUrgentOnlyChange={setUrgentOnly}
           loading={loading}
           attentionCount={conversations.filter((c) => c.status === "NEEDS_ATTENTION").length}
           apiStatus={apiStatus}
