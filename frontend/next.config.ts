@@ -48,6 +48,9 @@ const nextConfig: NextConfig = {
     return [{ source: "/", destination: "/inbox", permanent: false }];
   },
   allowedDevOrigins: [...devOrigins],
+  // Hide the Next.js dev-tools indicator (the "N" button) permanently;
+  // compile/runtime errors still surface in development.
+  devIndicators: false,
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
