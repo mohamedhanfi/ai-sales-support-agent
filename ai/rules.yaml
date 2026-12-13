@@ -154,20 +154,20 @@ health_sensitive:
 
 replies:
   unsupported:
-    ar: "أقدر أرد على الرسائل النصية بس حاليًا. هحوّلك لموظف يتابع معاك."
-    en: "I can only handle text messages right now. I'll transfer you to a staff member."
+    ar: "أقدر أرد على الرسائل النصية بس. حوّلتك لموظف يتابع معاك."
+    en: "I can only handle text messages. I'll transfer you to a staff member."
   health_referral:
-    ar: "دي معلومة صحية محتاجة رأي مختص. يرجى استشارة الطبيب أو الصيدلي قبل الاستخدام. هحوّلك لموظف يتابع معاك."
-    en: "That is a health question that needs a professional. Please consult a doctor or pharmacist before use. I'll transfer you to a staff member."
+    ar: "دي معلومة صحية محتاجة رأي طبيب أو صيدلي قبل الاستخدام. حوّلتك لموظف يتابع معاك."
+    en: "That is a health question that needs a doctor or pharmacist. Please consult one before use. I'll transfer you to a staff member."
   complaint:
-    ar: "آسف على ما حدث. سأحول محادثتك إلى أحد أفراد الفريق لمتابعة حالتك."
+    ar: "آسف على اللي حصل. حوّلت محادثتك لموظف يتابع معاك بنفسه."
     en: "I'm sorry about what happened. I'll transfer your chat to a team member to follow up with you."
   order_payment:
-    ar: "سأحول محادثتك إلى أحد أفراد الفريق لمساعدتك في طلبك أو الدفع."
-    en: "I'll transfer your chat to a team member to help you with your order or payment."
+    ar: "طلبك أو الدفع محتاج موظف. حوّلتك لموظف يتابع معاك."
+    en: "Your order or payment needs a team member. I'll transfer you to one."
   system_error:
-    ar: "حصلت مشكلة مؤقتة وأنا بجهز الرد. هحوّلك لموظف يتابع معاك."
+    ar: "حصلت مشكلة مؤقتة وأنا بحضّر الرد. حوّلتك لموظف يتابع معاك."
     en: "Something went wrong while preparing the reply. I'll transfer you to a staff member."
   blocked:
-    ar: "مش هقدر أأكد المعلومة دي من البيانات المتاحة. هحوّلك لموظف يتابع معاك."
+    ar: "مش هقدر أأكد المعلومة دي من البيانات المتاحة. حوّلتك لموظف يتابع معاك."
     en: "I can't confirm that from the available data. I'll transfer you to a staff member."

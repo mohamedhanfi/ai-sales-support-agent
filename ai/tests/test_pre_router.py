@@ -18,7 +18,7 @@ def test_health_question_gets_safe_referral_and_handoff() -> None:
     decision = route("أنا حامل، هل البروتين ده مناسب؟")
     assert decision.action == "handoff"
     assert decision.handoff_reason == "health_referral"
-    assert "الطبيب" in decision.text
+    assert "طبيب" in decision.text
     assert decision.language == "ar"
 
 
@@ -55,7 +55,7 @@ def test_complaint_arabic_hands_off() -> None:
     assert decision.handoff_reason == "complaint"
     assert decision.language == "ar"
     assert decision.text != ""
-    assert "فريق" in decision.text or "الفريق" in decision.text
+    assert "موظف" in decision.text
 
 
 def test_complaint_english_hands_off() -> None:
@@ -73,7 +73,7 @@ def test_order_status_arabic_hands_off() -> None:
     assert decision.handoff_reason == "needs_authority"
     assert decision.language == "ar"
     assert decision.text != ""
-    assert "الفريق" in decision.text
+    assert "موظف" in decision.text
 
 
 def test_order_status_english_hands_off() -> None:

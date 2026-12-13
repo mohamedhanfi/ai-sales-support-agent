@@ -78,13 +78,12 @@ def greeting_reply(language: Language) -> str:
 
     if language == "en":
         return (
-            "Hi! How can I help?\n"
-            "Tell me the category or product you are looking for, "
-            "or ask me anything."
+            "Hi! I'm the store assistant. How can I help?\n"
+            "Tell me what you're looking for and I'll suggest the best fit."
         )
     return (
-        "أهلاً بيك! أقدر أساعدك إزاي؟\n"
-        "اكتب اسم القسم أو المنتج اللي بتدور عليه، أو اسألني عن أي حاجة."
+        "أهلاً بيك! أنا مساعد المتجر، أقدر أساعدك إزاي؟\n"
+        "قولي بتدور على إيه، وأنا أرشحلك الأنسب."
     )
 
 
@@ -114,7 +113,7 @@ def brand_list(
         if language == "en":
             if budget is None:
                 return (
-                    f"No brands in {category_name} right now.\n"
+                    f"No brands in {category_name}.\n"
                     'Try another category, or type "start over".'
                 )
             return (
@@ -124,7 +123,7 @@ def brand_list(
             )
         if budget is None:
             return (
-                f"مفيش براندات في {category_name} دلوقتي.\n"
+                f"لا توجد براندات مسجلة في {category_name}.\n"
                 'جرّب قسم تاني، أو اكتب "من الأول".'
             )
         return (
@@ -156,7 +155,7 @@ def brand_list(
         f"{_count(language, brand.product_count, 'منتج', 'منتج')}"
         for index, brand in enumerate(shown, start=1)
     )
-    lines.append(f"بعرض {offset + 1}-{offset + len(shown)} من {total} براند.")
+    lines.append(f"عرض {offset + 1}-{offset + len(shown)} من {total} براند.")
     if offset + len(shown) < total:
         lines.append('اكتب "المزيد" لباقي البراندات، أو اختار رقم.')
     else:
@@ -179,10 +178,25 @@ def product_list(
         )
         return rep.product_url if rep is not None else None
 
+    def _price_range(product: ProductResult) -> str:
+        prices = [v.price for v in product.variants if v.price is not None]
+        if not prices:
+            return ""
+        currency = product.variants[0].currency if product.variants else "EGP"
+        lo, hi = min(prices), max(prices)
+        if lo == hi:
+            return f" — {format_price(lo, currency, language)}"
+        return (
+            f" — من {format_price(lo, currency, language)} "
+            f"إلى {format_price(hi, currency, language)}"
+            if language == "ar"
+            else f" — {format_price(lo, currency, language)} to {format_price(hi, currency, language)}"
+        )
+
     if language == "en":
         lines = [f"Products from {brand_name}:"]
         for index, product in enumerate(products, start=1):
-            lines.append(f"• {index}. {product.name}")
+            lines.append(f"• {index}. {product.name}{_price_range(product)}")
             url = _url(product)
             if url:
                 lines.append(f"  {url}")
@@ -197,11 +211,11 @@ def product_list(
 
     lines = [f"منتجات {brand_name}:"]
     for index, product in enumerate(products, start=1):
-        lines.append(f"• {index}. {product.name}")
+        lines.append(f"• {index}. {product.name}{_price_range(product)}")
         url = _url(product)
         if url:
             lines.append(f"  {url}")
-    lines.append(f"بعرض {offset + 1}-{offset + len(products)} من {total} منتج.")
+    lines.append(f"عرض {offset + 1}-{offset + len(products)} من {total} منتج.")
     if offset + len(products) < total:
         lines.append('اكتب "المزيد" لباقي المنتجات، أو اختار رقم.')
     else:
@@ -224,7 +238,7 @@ def variant_list(
                 else ""
             )
             return (
-                f"{product.name} is {CATALOG_PHRASE['en']} but no size{suffix} "
+                f"No size for {product.name}{suffix} "
                 "has a confirmed price.\n"
                 'Type "back" to choose another product.'
             )
@@ -234,13 +248,12 @@ def variant_list(
             else ""
         )
         return (
-            f"{product.name} موجود في الكتالوج لكن مفيش مقاس{suffix} "
-            "بسعر مؤكد.\n"
+            f"لا يوجد مقاس مسجل بسعر مؤكد لـ {product.name}{suffix}.\n"
             'اكتب "رجوع" لاختيار منتج تاني.'
         )
 
     if language == "en":
-        lines = [f"Available options for {product.name}:"]
+        lines = [f"Options for {product.name}:"]
         for index, variant in enumerate(variants, start=1):
             size = variant.size_label or ("size not listed" if not variant.servings else f"{variant.servings} servings")
             price = format_price(variant.price, variant.currency, language)
@@ -248,7 +261,7 @@ def variant_list(
         lines.append("Pick an option by number, or ask for details.")
         return "\n".join(lines)
 
-    lines = [f"المقاسات المتاحة من {product.name}:"]
+    lines = [f"مقاسات {product.name}:"]
     for index, variant in enumerate(variants, start=1):
         size = variant.size_label or (
             f"{variant.servings} جرعة" if variant.servings else "المقاس غير مذكور"

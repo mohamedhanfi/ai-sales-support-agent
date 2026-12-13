@@ -84,7 +84,7 @@ def _handoff_acknowledgement(reason: str | None, language: Language) -> str:
         "complaint": "آسف إن المنتج وصلك تالف. حوّلت محادثتك لموظف يتابع معاك.",
         "health_referral": "دي معلومة صحية محتاجة رأي مختص. حوّلت محادثتك لموظف يتابع معاك.",
         "customer_request": "تمام، حوّلت محادثتك لموظف يتابع معاك.",
-        "needs_authority": "أقدر أساعدك في المنتجات، لكن طلبك محتاج موظف. حوّلت محادثتك لموظف.",
+        "needs_authority": "طلبك أو الدفع محتاج موظف. حوّلتك لموظف يتابع معاك.",
         "missing_information": "معلومات ناقصة لمتابعة طلبك، حوّلت محادثتك لموظف.",
     }
     english = {

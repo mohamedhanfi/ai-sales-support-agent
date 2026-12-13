@@ -98,7 +98,7 @@ def test_variant_list_missing_price_is_explicit() -> None:
 def test_variant_list_without_affordable_variants_is_honest() -> None:
     reply = variant_list("ar", product(), (), budget=1000)
 
-    assert CATALOG_PHRASE["ar"] in reply
+    assert "لا يوجد مقاس مسجل بسعر مؤكد" in reply
     assert "السعر غير متوفر" not in reply
     assert "رجوع" in reply
 
@@ -132,7 +132,7 @@ def test_product_and_brand_lists_report_pages() -> None:
         total=10,
     )
     assert "• 1. Alpha — 2 منتج" in brand_reply
-    assert "بعرض 1-2 من 10 براند" in brand_reply
+    assert "عرض 1-2 من 10 براند" in brand_reply
     assert "المزيد" in brand_reply
 
     products = (product("منتج أول"), product("منتج تاني"))
@@ -140,7 +140,7 @@ def test_product_and_brand_lists_report_pages() -> None:
         "ar", "DemoLab", products, offset=5, total=7
     )
     assert "• 1. منتج أول" in product_reply
-    assert "بعرض 6-7 من 7 منتج" in product_reply
+    assert "عرض 6-7 من 7 منتج" in product_reply
     assert "EGP" not in product_reply
 
 

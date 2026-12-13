@@ -148,7 +148,7 @@ def test_budget_filters_brands_and_shows_no_prices(catalog: Session) -> None:
     assert "Expensive" not in labels
     assert "1,500" not in result.reply
     assert "2,000" not in result.reply
-    assert "بعرض 1-8 من 10 براند" in result.reply
+    assert "عرض 1-8 من 10 براند" in result.reply
 
 
 def test_brand_pagination(catalog: Session) -> None:
@@ -163,18 +163,18 @@ def test_brand_pagination(catalog: Session) -> None:
     assert len(first_labels) == 8
     assert len(second_labels) == 2
     assert set(first_labels).isdisjoint(second_labels)
-    assert "بعرض 9-10 من 10 براند" in second.reply
+    assert "عرض 9-10 من 10 براند" in second.reply
 
 
-def test_brand_selection_lists_products_without_prices(catalog: Session) -> None:
+def test_brand_selection_lists_products_with_prices(catalog: Session) -> None:
     result = turn(catalog, "ماسل ادد", branded_state(catalog))
 
     assert result.state.stage == "brand"
     assert result.state.brand_key == "muscle_add"
     assert result.state.last_options[0]["kind"] == "product"
     assert "منتجات ماسل ادد" in result.reply
-    assert "بعرض 1-5 من 7 منتج" in result.reply
-    assert "EGP" not in result.reply
+    assert "عرض 1-5 من 7 منتج" in result.reply
+    assert "EGP" in result.reply
 
 
 def test_budget_limits_products_inside_a_brand(catalog: Session) -> None:
@@ -185,7 +185,7 @@ def test_budget_limits_products_inside_a_brand(catalog: Session) -> None:
     assert "واي بروتين ديمو" in names
     assert "واي بروتين ديمو لايت" in names
     assert "واي بروتين ايزوليت ديمو" not in names
-    assert "بعرض 1-2 من 2 منتج" in result.reply
+    assert "عرض 1-2 من 2 منتج" in result.reply
 
 
 def test_show_more_products(catalog: Session) -> None:
@@ -200,14 +200,14 @@ def test_show_more_products(catalog: Session) -> None:
     assert len(first_names) == 5
     assert len(second_names) == 2
     assert set(first_names).isdisjoint(second_names)
-    assert "بعرض 6-7 من 7 منتج" in second.reply
+    assert "عرض 6-7 من 7 منتج" in second.reply
 
 
 def test_product_variants_then_details(catalog: Session) -> None:
     variants = turn(catalog, "1", brand_products_state(catalog))
 
     assert variants.state.stage == "product"
-    assert "المقاسات المتاحة" in variants.reply
+    assert "مقاسات" in variants.reply
     assert "2 kg" in variants.reply
     assert "2,000 EGP" in variants.reply
     assert "•" in variants.reply
@@ -244,7 +244,7 @@ def test_back_moves_one_stage_at_a_time(catalog: Session) -> None:
 
     back_to_variants = turn(catalog, "رجوع", details.state)
     assert back_to_variants.state.stage == "product"
-    assert "المقاسات المتاحة" in back_to_variants.reply
+    assert "مقاسات" in back_to_variants.reply
 
     back_to_products = turn(catalog, "رجوع", back_to_variants.state)
     assert back_to_products.state.stage == "brand"
@@ -371,7 +371,7 @@ def test_goal_expression_selects_a_category(catalog: Session) -> None:
     assert result.state.stage == "category"
     # The synthetic catalog has no mass-gainer products; the funnel must say
     # so instead of inventing brands or re-asking for a budget.
-    assert "مفيش براندات" in result.reply
+    assert "لا توجد براندات" in result.reply
 
 
 def test_english_templates(catalog: Session) -> None:
@@ -385,7 +385,7 @@ def test_english_templates(catalog: Session) -> None:
     assert "Products from DemoLab" in brands.reply
 
     variants = turn(catalog, "1", brands.state, "en")
-    assert "Available options" in variants.reply
+    assert "Options for" in variants.reply
     assert "price not available" not in variants.reply
 
     details = turn(catalog, "1", variants.state, "en")

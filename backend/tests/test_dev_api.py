@@ -120,7 +120,7 @@ def test_funnel_facts_are_rewritten_by_the_agent(
     assert body["funnel_state"]["category_key"] == "whey_protein"
     # The in-memory catalog is empty, so the category has no brands to list.
     assert body["funnel_state"]["last_options"] == []
-    assert "مفيش براندات" in body["text"]
+    assert "لا توجد براندات" in body["text"]
     assert turn.reply in body["text"]
     assert turn.reply in seen["system"]
 
