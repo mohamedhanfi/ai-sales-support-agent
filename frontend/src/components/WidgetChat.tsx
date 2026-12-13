@@ -87,6 +87,12 @@ export function WidgetChat() {
   // its backoff) every time a message arrives.
   const lastIdRef = useRef(0);
   const startingRef = useRef(false);
+  const scrollRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, pendingText, failedText]);
 
   const startSession = useCallback(async (): Promise<string | null> => {
     if (startingRef.current) return null;
@@ -236,13 +242,21 @@ export function WidgetChat() {
     }
   };
 
+  const awaitingReply =
+    Boolean(token) &&
+    !busy &&
+    !pendingText &&
+    status === "AI_HANDLING" &&
+    messages.length > 0 &&
+    messages[messages.length - 1].from === "customer";
+
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-3 py-4">
       <header className="flex items-start justify-between gap-3 border-b border-line pb-3">
         <div>
           <h1 className="text-base font-semibold">محادثة المتجر</h1>
           <p className="mt-1 text-xs text-muted">
-            ردود AI + تحويل لموظف عند الحاجة.
+            اسألنا عن أي منتج، وهنرد عليك فورًا.
           </p>
         </div>
         <button
@@ -269,9 +283,32 @@ export function WidgetChat() {
         </p>
       ) : null}
 
-      <section className="mt-3 min-h-64 flex-1 space-y-2 overflow-y-auto rounded-xl border border-line bg-surface p-3">
+      <section
+        ref={scrollRef}
+        className="mt-3 min-h-64 flex-1 space-y-2 overflow-y-auto rounded-xl border border-line bg-surface p-3"
+      >
         {messages.length === 0 && !pendingText && !failedText ? (
-          <p className="text-center text-xs text-muted">ابدأ المحادثة...</p>
+          <div className="grid h-full min-h-56 place-items-center px-4 text-center">
+            <div>
+              <p className="text-sm font-medium">أهلًا بيك 👋</p>
+              <p className="mt-1 text-xs text-muted">
+                قولي بتدور على إيه، وأنا أرشحلك الأنسب.
+              </p>
+              <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+                {["عايز أضخم", "وريني الواي بروتين", "أكلم موظف"].map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => void send(chip)}
+                    disabled={!token || busy}
+                    className="rounded-full border border-line bg-bg px-3 py-1.5 text-[12px] text-ink transition-colors hover:bg-soft disabled:opacity-50"
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         ) : null}
         {messages.map((m) => (
           <div
@@ -298,10 +335,26 @@ export function WidgetChat() {
               {m.from === "staff" ? (
                 <p className="mb-0.5 text-[10px] font-semibold text-accent">موظف</p>
               ) : null}
+              {m.from === "ai" ? (
+                <p className="mb-0.5 text-[10px] font-semibold text-accent">مساعد المتجر</p>
+              ) : null}
               {m.from === "ai" ? <MessageText text={m.text} /> : m.text}
             </div>
           </div>
         ))}
+        {awaitingReply ? (
+          <div className="flex justify-end" aria-live="polite">
+            <div className="rounded-xl bg-ai-bg px-3 py-2 text-sm">
+              <p className="mb-1 text-[10px] font-semibold text-accent">مساعد المتجر</p>
+              <span className="inline-flex items-center gap-1 text-muted">
+                <span className="size-1.5 animate-bounce rounded-full bg-muted" />
+                <span className="size-1.5 animate-bounce rounded-full bg-muted [animation-delay:120ms]" />
+                <span className="size-1.5 animate-bounce rounded-full bg-muted [animation-delay:240ms]" />
+                <span className="ms-1 text-[11px]">بيكتب…</span>
+              </span>
+            </div>
+          </div>
+        ) : null}
         {pendingText ? (
           <div className="flex justify-start">
             <div className="max-w-[85%] rounded-xl border border-dashed border-line bg-bg px-3 py-2 text-sm opacity-70">

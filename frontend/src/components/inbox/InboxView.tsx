@@ -60,8 +60,18 @@ function extractAiSources(aiRuns: BackendAiRun[] | undefined): string[] {
       if (src && typeof src === "object") {
         const table = (src as { table?: unknown }).table;
         const id = (src as { id?: unknown }).id;
+        const tableLabels: Record<string, string> = {
+          products: "منتجات",
+          product_variants: "مقاسات",
+          product: "منتج",
+          variant: "مقاس",
+        };
+        const tableLabel =
+          typeof table === "string" ? (tableLabels[table] ?? "مصادر") : "";
         const label = table
-          ? (Array.isArray(id) ? `${table} #${id.join(", ")}` : `${table} #${id}`)
+          ? (Array.isArray(id)
+              ? `${tableLabel} #${id.join(", ")}`
+              : `${tableLabel} #${id}`)
           : (call.tool ?? "");
         if (label && !seen.has(String(label))) {
           seen.add(String(label));

@@ -5,17 +5,12 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { HandoffToast } from "@/components/HandoffToast";
-import { BellIcon, BellOffIcon, BoxIcon, ChartIcon, InboxIcon } from "@/components/icons";
+import { BellIcon, BellOffIcon, InboxIcon } from "@/components/icons";
 import { logout } from "@/lib/api";
 import { playHandoffBeep } from "@/lib/alert-sound";
 import { useAttention } from "@/lib/attention-context";
-import { demoStore, demoUser } from "@/lib/demo-data";
 
-const navigation = [
-  { href: "/inbox", label: "المحادثات", icon: InboxIcon },
-  { href: "/products", label: "المنتجات", icon: BoxIcon },
-  { href: "/analytics", label: "التحليلات", icon: ChartIcon },
-];
+const navigation = [{ href: "/inbox", label: "المحادثات", icon: InboxIcon }];
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -86,11 +81,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`);
 
-  const pageLabel = pathname.startsWith("/products")
-    ? "المنتجات"
-    : pathname.startsWith("/analytics")
-      ? "التحليلات"
-      : "صندوق الوارد";
+  const pageLabel = "صندوق الوارد";
 
   useEffect(() => {
     document.title =
@@ -103,8 +94,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-dvh flex-col lg:h-dvh lg:flex-row lg:overflow-hidden">
       <aside className="hidden w-52 shrink-0 flex-col border-e border-line bg-surface lg:flex">
         <div className="px-5 pb-4 pt-6">
-          <p className="text-[17px] font-semibold">{demoStore.name}</p>
-          <p className="text-[13px] text-muted">لوحة المتجر التجريبي</p>
+          <p className="text-[17px] font-semibold">مساعد المبيعات</p>
+          <p className="text-[13px] text-muted">لوحة إدارة المحادثات</p>
         </div>
 
         <nav className="flex flex-col gap-0.5 px-3" aria-label="التنقل الرئيسي">
@@ -136,12 +127,6 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="mt-auto px-5 py-4 text-[13px] text-muted">
-          <p>
-            {demoUser.name}، {demoUser.role}
-          </p>
-          <p className="mt-2 inline-flex rounded-full bg-warn-bg px-2 py-0.5 text-[11px] text-warn">
-            بيانات تجريبية
-          </p>
           <button
             type="button"
             onClick={toggleAlerts}
@@ -174,8 +159,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-3 border-b border-line bg-surface px-4 py-3 lg:hidden">
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">{demoStore.name}</p>
-            <p className="text-[11px] text-muted">بيانات تجريبية</p>
+            <p className="truncate text-sm font-semibold">مساعد المبيعات</p>
+            <p className="text-[11px] text-muted">إدارة المحادثات</p>
           </div>
           <div className="ms-auto flex shrink-0 items-center gap-2">
             {attentionCount > 0 && (
@@ -205,32 +190,6 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
 
-        <nav
-          className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-3 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
-          aria-label="التنقل الرئيسي"
-        >
-          {navigation.map(({ href, label, icon: Icon }) => {
-            const active = isActive(href);
-            return (
-              <Link
-                key={href}
-                href={href}
-                aria-current={active ? "page" : undefined}
-                className={`relative flex flex-col items-center gap-1 py-2 text-[11px] ${
-                  active ? "font-semibold text-accent" : "text-muted"
-                }`}
-              >
-                <Icon className="size-5" />
-                {label}
-                {href === "/inbox" && attentionCount > 0 && (
-                  <span className="absolute end-[calc(50%-22px)] top-1.5 min-w-4 rounded-full bg-bad px-1 text-center text-[10px] font-medium text-white">
-                    {attentionCount}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
-        </nav>
       </div>
 
       {alert && alertsEnabled && (

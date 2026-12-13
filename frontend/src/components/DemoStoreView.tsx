@@ -15,11 +15,6 @@ export function DemoStoreView() {
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3">
           <span className="text-base font-semibold">{demoStore.name}</span>
-          <nav className="ms-3 hidden gap-4 text-[13px] text-muted sm:flex">
-            <span>الرئيسية</span>
-            <span>المنتجات</span>
-            <span>العروض</span>
-          </nav>
           <span className="ms-auto rounded-full bg-warn-bg px-2.5 py-0.5 text-[11px] text-warn">
             نسخة تجريبية
           </span>
