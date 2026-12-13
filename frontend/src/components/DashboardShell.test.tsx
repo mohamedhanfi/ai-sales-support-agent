@@ -6,8 +6,11 @@ import { AttentionProvider } from "@/lib/attention-context";
 import { playHandoffBeep } from "@/lib/alert-sound";
 import { listConversations, type BackendConversation } from "@/lib/api";
 
+const mockReplace = vi.fn();
+
 vi.mock("next/navigation", () => ({
   usePathname: () => "/products",
+  useRouter: () => ({ replace: mockReplace, push: vi.fn() }),
 }));
 
 vi.mock("@/lib/api", async () => {

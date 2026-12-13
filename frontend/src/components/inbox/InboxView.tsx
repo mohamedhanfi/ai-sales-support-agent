@@ -24,42 +24,50 @@ import type {
   Message,
   Priority,
 } from "@/lib/types";
-import type { BackendConversation, BackendMessage } from "@/lib/api";
+import type { BackendAiRun, BackendConversation, BackendMessage } from "@/lib/api";
 
-function extractAiSources(aiRuns: any[] | undefined): string[] {
+type ToolCallLike = { tool?: unknown; source?: unknown };
+
+function extractAiSources(aiRuns: BackendAiRun[] | undefined): string[] {
   if (!Array.isArray(aiRuns)) return [];
   const out: string[] = [];
   const seen = new Set<string>();
   // Most recent first.
   for (const run of [...aiRuns].reverse()) {
-    let calls: any[] = [];
+    let calls: unknown[] = [];
     try {
-      const parsed = typeof run.tool_calls === "string"
-        ? JSON.parse(run.tool_calls)
-        : run.tool_calls;
+      const parsed: unknown =
+        typeof run.tool_calls === "string"
+          ? (JSON.parse(run.tool_calls) as unknown)
+          : run.tool_calls;
       // New rows carry {tool_calls, fallback_used}; older rows are a bare list.
-      calls = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed?.tool_calls)
-          ? parsed.tool_calls
-          : [];
+      if (Array.isArray(parsed)) {
+        calls = parsed;
+      } else if (
+        parsed !== null &&
+        typeof parsed === "object" &&
+        Array.isArray((parsed as { tool_calls?: unknown }).tool_calls)
+      ) {
+        calls = (parsed as { tool_calls: unknown[] }).tool_calls;
+      }
     } catch {
       calls = [];
     }
-    if (!Array.isArray(calls)) continue;
-    for (const call of calls) {
-      const src = call?.source;
+    for (const entry of calls) {
+      if (entry === null || typeof entry !== "object") continue;
+      const call = entry as ToolCallLike;
+      const src = call.source;
       if (src && typeof src === "object") {
-        const table = src.table;
-        const id = src.id;
+        const table = (src as { table?: unknown }).table;
+        const id = (src as { id?: unknown }).id;
         const label = table
           ? (Array.isArray(id) ? `${table} #${id.join(", ")}` : `${table} #${id}`)
           : (call.tool ?? "");
-        if (label && !seen.has(label)) {
-          seen.add(label);
-          out.push(label);
+        if (label && !seen.has(String(label))) {
+          seen.add(String(label));
+          out.push(String(label));
         }
-      } else if (call?.tool) {
+      } else if (call.tool) {
         const label = String(call.tool);
         if (!seen.has(label)) {
           seen.add(label);

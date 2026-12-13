@@ -144,6 +144,10 @@ export async function me(): Promise<AuthUser | null> {
 }
 
 // ── Conversations (Phase 4) ───────────────────────────────────────────
+export type BackendAiRun = {
+  tool_calls?: unknown;
+};
+
 export type BackendConversation = {
   id: number;
   channel: string;
@@ -157,6 +161,9 @@ export type BackendConversation = {
   updated_at: string;
   last_customer_message_at: string | null;
   message_count: number;
+  ai_runs?: BackendAiRun[];
+  can_reply_free_form?: boolean;
+  window_expires_at?: string | null;
 };
 
 export type BackendMessage = {
@@ -177,15 +184,15 @@ export async function listConversations(
   return getJson<BackendConversation[]>(`/api/conversations${qs}`);
 }
 
-export async function getConversation(id: number): Promise<any> {
-  return getJson<any>(`/api/conversations/${id}`);
+export async function getConversation(id: number): Promise<BackendConversation> {
+  return getJson<BackendConversation>(`/api/conversations/${id}`);
 }
 
 export async function getMessages(id: number): Promise<BackendMessage[]> {
   return getJson<BackendMessage[]>(`/api/conversations/${id}/messages`);
 }
 
-async function postJson(path: string, body?: unknown): Promise<any> {
+async function postJson<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -193,23 +200,26 @@ async function postJson(path: string, body?: unknown): Promise<any> {
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!response.ok) throw new Error(`request failed ${response.status}`);
-  return response.status === 204 ? null : await response.json();
+  return response.status === 204 ? (null as T) : ((await response.json()) as T);
 }
 
-export function assignConversation(id: number, userId?: number): Promise<any> {
-  return postJson(`/api/conversations/${id}/assign`, { user_id: userId ?? 0 });
+export function assignConversation(
+  id: number,
+  userId?: number,
+): Promise<{ status: string }> {
+  return postJson<{ status: string }>(`/api/conversations/${id}/assign`, { user_id: userId ?? 0 });
 }
 
-export function returnToAi(id: number): Promise<any> {
-  return postJson(`/api/conversations/${id}/return-to-ai`, {});
+export function returnToAi(id: number): Promise<{ status: string }> {
+  return postJson<{ status: string }>(`/api/conversations/${id}/return-to-ai`, {});
 }
 
-export function resolveConversation(id: number): Promise<any> {
-  return postJson(`/api/conversations/${id}/resolve`, {});
+export function resolveConversation(id: number): Promise<{ status: string }> {
+  return postJson<{ status: string }>(`/api/conversations/${id}/resolve`, {});
 }
 
-export function sendHumanReply(id: number, text: string): Promise<any> {
-  return postJson(`/api/conversations/${id}/messages`, {
+export function sendHumanReply(id: number, text: string): Promise<BackendMessage> {
+  return postJson<BackendMessage>(`/api/conversations/${id}/messages`, {
     conversation_id: id,
     sender_type: "human",
     message_type: "text",

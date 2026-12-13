@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { HandoffToast } from "@/components/HandoffToast";
@@ -19,18 +19,17 @@ const navigation = [
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { count: attentionCount, alert, dismissAlert } = useAttention();
   const [loggingOut, setLoggingOut] = useState(false);
-  const [alertsEnabled, setAlertsEnabled] = useState(true);
-  const lastAlertAt = useRef(0);
-
-  useEffect(() => {
+  const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => {
     try {
-      setAlertsEnabled(localStorage.getItem("handoff-alerts") !== "0");
+      return localStorage.getItem("handoff-alerts") !== "0";
     } catch {
-      /* storage unavailable */
+      return true;
     }
-  }, []);
+  });
+  const lastAlertAt = useRef(0);
 
   const toggleAlerts = () => {
     const next = !alertsEnabled;
@@ -80,7 +79,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       // ignore; still redirect
     } finally {
       setLoggingOut(false);
-      window.location.href = "/login";
+      router.replace("/login");
     }
   };
 

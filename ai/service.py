@@ -254,6 +254,31 @@ def generate_reply(
             )
         except AgentError as error:
             last_error = error
+            if (
+                error.kind == "empty_reply"
+                and attempt + 1 >= RETRY_ATTEMPTS
+                and turn is not None
+                and facts
+            ):
+                # The funnel already rendered authoritative facts for this turn;
+                # an empty model reply must not become a silent system handoff
+                # when safe code-rendered text exists (E2E D-01).
+                return GenerateReplyResult(
+                    action="reply",
+                    text=facts,
+                    language=language,
+                    error_kind="empty_reply",
+                    tool_calls=run.tool_calls if run is not None else [],
+                    model=run.model if run is not None else None,
+                    latency_ms=run.latency_ms if run is not None else None,
+                    prompt_tokens=run.prompt_tokens if run is not None else None,
+                    completion_tokens=run.completion_tokens if run is not None else None,
+                    stage=stage,
+                    llm_called=True,
+                    fallback_used=run.fallback_used if run is not None else False,
+                    primary_error=run.primary_error if run is not None else None,
+                    funnel_state=next_state,
+                )
             if not error.retryable or attempt + 1 >= RETRY_ATTEMPTS:
                 return _result_for_failure(
                     language,

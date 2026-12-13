@@ -423,6 +423,63 @@ def test_reply_that_drops_a_funnel_fact_is_blocked(session: Session) -> None:
     assert result.stage == second.stage
 
 
+def test_empty_model_reply_on_funnel_turn_relays_facts(session: Session) -> None:
+    # E2E D-01: an empty model reply on a funnel turn must relay the
+    # code-rendered facts instead of becoming a silent system handoff.
+    product = Product(
+        external_product_key="demolab:whey",
+        name="واي بروتين",
+        brand="DemoLab",
+        brand_key="demolab",
+        category_key="whey_protein",
+        category_ar="منتجات واي بروتين",
+        subtypes=["whey"],
+        is_active=True,
+        name_norm=normalize("واي بروتين"),
+        brand_norm=normalize("DemoLab"),
+        category_norm=normalize("whey protein"),
+        variants=[
+            ProductVariant(
+                external_variant_key="v1",
+                size_label="2 kg",
+                price=Decimal("1500"),
+                currency="EGP",
+                flavors=[],
+            )
+        ],
+    )
+    session.add(product)
+    session.commit()
+
+    first = resolve(session, "عايز واي بروتين", FunnelState(), "ar")
+    assert first is not None
+    second = resolve(session, "مش مهم", first.state, "ar")
+    assert second is not None and "•" in second.reply
+
+    request = GenerateReplyRequest(
+        messages=[
+            Message(sender_type="customer", text="عايز واي بروتين"),
+            Message(sender_type="ai", text=first.reply),
+            Message(sender_type="customer", text="مش مهم"),
+        ],
+        funnel_state=first.state,
+        channel="website",
+    )
+    runner = ScriptedRunner([AgentRun(text=""), AgentRun(text="")])
+
+    result = generate_reply(
+        request,
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.action == "reply"
+    assert result.error_kind == "empty_reply"
+    assert result.text == sanitize_markdown(second.reply)
+    assert result.stage == second.stage
+
+
 def test_knowledge_context_is_passed_to_prompt(session: Session, monkeypatch) -> None:
     captured: list[dict] = []
 

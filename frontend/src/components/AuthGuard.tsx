@@ -3,12 +3,11 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { me, type AuthUser } from "@/lib/api";
+import { me } from "@/lib/api";
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [status, setStatus] = useState<"checking" | "ok" | "fail">("checking");
-  const [user, setUser] = useState<AuthUser | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -19,7 +18,6 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
           setStatus("fail");
           router.replace("/login");
         } else {
-          setUser(u);
           setStatus("ok");
         }
       })
