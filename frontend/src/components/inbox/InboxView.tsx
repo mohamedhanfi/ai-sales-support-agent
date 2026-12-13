@@ -8,12 +8,15 @@ import { ContextPane } from "@/components/inbox/ContextPane";
 import {
   health,
   listConversations,
+  listUsers,
+  createInternalNote,
   getMessages,
   getConversation,
   assignConversation as apiAssign,
   returnToAi as apiReturnToAi,
   resolveConversation as apiResolve,
   sendHumanReply as apiSend,
+  type StaffUser,
 } from "@/lib/api";
 import { useAttention } from "@/lib/attention-context";
 import { CHANNEL_LABEL } from "@/lib/types";
@@ -98,6 +101,7 @@ function toMessage(m: BackendMessage): Message {
     at: m.created_at,
     status: m.message_status as Message["status"],
     deliveryError: m.delivery_error,
+    isInternal: m.is_internal ?? false,
   };
 }
 
@@ -143,6 +147,21 @@ export function InboxView() {
     "checking",
   );
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [users, setUsers] = useState<StaffUser[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    listUsers()
+      .then((rows) => {
+        if (active) setUsers(rows);
+      })
+      .catch(() => {
+        /* assignment picker stays hidden when the directory is unavailable */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const refreshList = useCallback(async () => {
     try {
@@ -234,6 +253,8 @@ export function InboxView() {
                 msgs,
               ),
               withinServiceWindow: detail.can_reply_free_form ?? true,
+              customerConversations:
+                detail.customer_conversation_count ?? c.customerConversations,
               aiSources: extractAiSources(detail.ai_runs),
             };
             // Skip if nothing changed to avoid re-render churn.
@@ -330,9 +351,9 @@ export function InboxView() {
     conversations.find((c) => c.id === selectedId) ?? null;
 
   const onAssign = useCallback(
-    async (id: number) => {
+    async (id: number, userId?: number) => {
       try {
-        await apiAssign(id);
+        await apiAssign(id, userId);
         await refreshList();
       } catch {
         /* ignore */
@@ -365,21 +386,38 @@ export function InboxView() {
     [refreshList],
   );
 
+  const reloadMessages = useCallback(async (id: number) => {
+    const msgs = await getMessages(id);
+    msgStore.current.set(id, msgs);
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === id ? { ...c, messages: msgs.map(toMessage) } : c,
+      ),
+    );
+  }, []);
+
   const onSend = useCallback(
     async (id: number, text: string) => {
       try {
         await apiSend(id, text);
-        const msgs = await getMessages(id);
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === id ? { ...c, messages: msgs.map(toMessage) } : c,
-          ),
-        );
+        await reloadMessages(id);
       } catch {
         /* ignore */
       }
     },
-    [],
+    [reloadMessages],
+  );
+
+  const onNote = useCallback(
+    async (id: number, text: string) => {
+      try {
+        await createInternalNote(id, text);
+        await reloadMessages(id);
+      } catch {
+        /* ignore */
+      }
+    },
+    [reloadMessages],
   );
 
   return (
@@ -423,11 +461,16 @@ export function InboxView() {
           onReturnToAi={onReturnToAi}
           onResolve={onResolve}
           onSend={onSend}
+          onNote={onNote}
         />
       </div>
 
       <div className="hidden min-h-0 lg:flex">
-        <ContextPane conversation={selected} />
+        <ContextPane
+          conversation={selected}
+          users={users}
+          onAssign={onAssign}
+        />
       </div>
     </div>
   );

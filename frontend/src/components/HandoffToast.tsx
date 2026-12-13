@@ -42,7 +42,7 @@ export function HandoffToast({
         </button>
       </div>
       <Link
-        href="/inbox"
+        href={`/inbox?conversation=${alert.id}`}
         onClick={onClose}
         className="mt-3 inline-block rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-white"
       >

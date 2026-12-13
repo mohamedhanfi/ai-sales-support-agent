@@ -161,6 +161,7 @@ export type BackendConversation = {
   updated_at: string;
   last_customer_message_at: string | null;
   message_count: number;
+  customer_conversation_count?: number;
   ai_runs?: BackendAiRun[];
   can_reply_free_form?: boolean;
   window_expires_at?: string | null;
@@ -174,6 +175,7 @@ export type BackendMessage = {
   content: string | null;
   message_status: string;
   delivery_error: string | null;
+  is_internal?: boolean;
   created_at: string;
 };
 
@@ -223,6 +225,21 @@ export function sendHumanReply(id: number, text: string): Promise<BackendMessage
     conversation_id: id,
     sender_type: "human",
     message_type: "text",
+    content: text,
+  });
+}
+
+export type StaffUser = { id: number; name: string; email: string; role: string };
+
+export function listUsers(): Promise<StaffUser[]> {
+  return getJson<StaffUser[]>("/api/auth/users");
+}
+
+export function createInternalNote(
+  id: number,
+  text: string,
+): Promise<BackendMessage> {
+  return postJson<BackendMessage>(`/api/conversations/${id}/internal-notes`, {
     content: text,
   });
 }

@@ -30,7 +30,7 @@ describe("HandoffToast", () => {
     expect(screen.getByText("عايز ألغي الأوردر")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "فتح المحادثات" })).toHaveAttribute(
       "href",
-      "/inbox",
+      "/inbox?conversation=7",
     );
   });
 

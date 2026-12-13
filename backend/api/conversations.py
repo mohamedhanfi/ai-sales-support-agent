@@ -26,6 +26,7 @@ from backend.schemas.conversations import (
     ConversationCreate,
     ConversationListItem,
     ConversationResponse,
+    InternalNoteCreate,
     MessageCreate,
     MessageResponse,
     ResolveRequest,
@@ -79,6 +80,8 @@ def list_conversations(
     last_message_id = (
         select(func.max(Message.id))
         .where(Message.conversation_id == Conversation.id)
+        # Internal notes are staff-only and must not become the list preview.
+        .where(Message.is_internal.is_(False))
         .correlate(Conversation)
         .scalar_subquery()
     )
@@ -206,6 +209,14 @@ def get_conversation(
         .limit(1)
     ).scalar_one_or_none()
     resp.handoff_reason = handoff.reason if handoff else None
+    resp.customer_conversation_count = (
+        session.scalar(
+            select(func.count(Conversation.id)).where(
+                Conversation.customer_id == conversation.customer_id
+            )
+        )
+        or 0
+    )
     # WhatsApp 24-hour free-form window (SID 7.3).
     if conversation.channel == "whatsapp" and conversation.last_customer_message_at:
         expires = conversation.last_customer_message_at + timedelta(hours=24)
@@ -335,6 +346,9 @@ def create_message(
             requested=payload.message_status,
         ),
         delivery_error=payload.delivery_error,
+        # Internal notes go through the dedicated endpoint only; the generic
+        # create path always stores customer-visible messages.
+        is_internal=False,
     )
     session.add(message)
     session.commit()
@@ -365,6 +379,43 @@ def create_message(
             )
         session.refresh(message)
 
+    return MessageResponse.model_validate(message)
+
+
+@router.post(
+    "/{conversation_id}/internal-notes",
+    response_model=MessageResponse,
+    status_code=201,
+)
+def create_internal_note(
+    conversation_id: int = Path(ge=1),
+    payload: InternalNoteCreate = ...,
+    session: SessionDep = ...,
+    user: CurrentUserDep = ...,
+) -> MessageResponse:
+    """Add a staff-only note to a conversation timeline.
+
+    Notes never change conversation state, are never delivered to the
+    customer, and are excluded from the chat poll and the list preview.
+    """
+
+    conversation = session.get(Conversation, conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="conversation not found")
+    if not payload.content.strip():
+        raise HTTPException(status_code=422, detail="note content is empty")
+
+    message = Message(
+        conversation_id=conversation_id,
+        sender_type="human",
+        message_type="text",
+        content=payload.content.strip(),
+        message_status="sent",
+        is_internal=True,
+    )
+    session.add(message)
+    session.commit()
+    session.refresh(message)
     return MessageResponse.model_validate(message)
 
 

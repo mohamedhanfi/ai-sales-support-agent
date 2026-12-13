@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 ConversationStatus = Literal[
     "AI_HANDLING", "NEEDS_ATTENTION", "HUMAN_HANDLING", "RESOLVED"
@@ -64,6 +64,7 @@ class ConversationResponse(ConversationBase):
     last_customer_message_at: datetime | None = None
     resolved_at: datetime | None = None
     handoff_reason: HandoffReason | None = None
+    customer_conversation_count: int = 0
     can_reply_free_form: bool = True
     window_expires_at: datetime | None = None
     ai_runs: list[AiRunSummary] = []
@@ -80,10 +81,17 @@ class MessageBase(BaseModel):
     content: str | None = None
     message_status: MessageStatus = "received"
     delivery_error: str | None = None
+    is_internal: bool = False
 
 
 class MessageCreate(MessageBase):
     conversation_id: int | None = None
+
+
+class InternalNoteCreate(BaseModel):
+    """Staff-only note on a conversation; never delivered to the customer."""
+
+    content: str = Field(min_length=1, max_length=4000)
 
 
 class MessageResponse(MessageBase):

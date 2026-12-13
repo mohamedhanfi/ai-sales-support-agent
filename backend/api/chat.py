@@ -292,6 +292,8 @@ def poll_messages(
             Message.id > since,
             # SID 7.2: chat responses expose customer-visible messages only.
             Message.sender_type.in_(("customer", "ai", "human")),
+            # Staff internal notes must never reach the customer widget.
+            Message.is_internal.is_(False),
         )
         .order_by(Message.id.asc())
     ).scalars().all()

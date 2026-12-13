@@ -1,5 +1,8 @@
 "use client";
 
+import { useState } from "react";
+
+import type { StaffUser } from "@/lib/api";
 import {
   CHANNEL_LABEL,
   PRIORITY_HINT,
@@ -10,9 +13,21 @@ import {
 
 export function ContextPane({
   conversation,
+  users = [],
+  onAssign,
 }: {
   conversation: Conversation | null;
+  users?: StaffUser[];
+  onAssign?: (id: number, userId?: number) => void;
 }) {
+  const [assignState, setAssignState] = useState<{
+    convId: number | null;
+    userId: string;
+  }>({ convId: null, userId: "" });
+  const assignUserId =
+    conversation && assignState.convId === conversation.id
+      ? assignState.userId
+      : "";
   if (!conversation) {
     return (
       <aside className="w-full border-s border-line bg-surface p-4">
@@ -28,6 +43,19 @@ export function ContextPane({
     : conversation.messages.flatMap((message) => message.sources ?? []))
     .slice(-4)
     .reverse();
+
+  const assigneeName =
+    users.find((u) => String(u.id) === conversation.assignee)?.name ??
+    (conversation.assignee ? `موظف #${conversation.assignee}` : null);
+  const customerMessages = conversation.messages.filter(
+    (m) => m.sender === "customer",
+  ).length;
+  const aiMessages = conversation.messages.filter(
+    (m) => m.sender === "ai",
+  ).length;
+  const humanMessages = conversation.messages.filter(
+    (m) => m.sender === "human" && !m.isInternal,
+  ).length;
 
   return (
     <aside className="flex w-full min-h-0 flex-col gap-5 overflow-y-auto border-s border-line bg-surface p-4 text-sm">
@@ -54,11 +82,49 @@ export function ContextPane({
         <p className="text-[12px] text-muted">
           {CHANNEL_LABEL[conversation.channel]}، {conversation.customerRef}
         </p>
-        {conversation.assignee && (
+        {assigneeName && (
           <p className="mt-0.5 text-[12px] text-muted">
-            المسؤول: {conversation.assignee}
+            المسؤول: {assigneeName}
           </p>
         )}
+        <p className="mt-0.5 text-[12px] text-muted">
+          محادثات العميل: {conversation.customerConversations ?? "—"} · رسائل
+          العميل: {customerMessages} · ردود AI: {aiMessages} · ردود موظفين:{" "}
+          {humanMessages}
+        </p>
+        {users.length > 0 && onAssign ? (
+          <div className="mt-2 flex items-center gap-1.5">
+            <select
+              value={assignUserId}
+              onChange={(event) =>
+                setAssignState({
+                  convId: conversation.id,
+                  userId: event.target.value,
+                })
+              }
+              aria-label="اختيار الموظف للإسناد"
+              className="min-w-0 flex-1 rounded-lg border border-line bg-bg px-2 py-1.5 text-[13px]"
+            >
+              <option value="">اختر موظفًا للإسناد</option>
+              {users.map((user) => (
+                <option key={user.id} value={user.id}>
+                  {user.name} ({user.email})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!assignUserId}
+              onClick={() => {
+                onAssign(conversation.id, Number(assignUserId));
+                setAssignState({ convId: conversation.id, userId: "" });
+              }}
+              className="rounded-lg bg-accent px-2.5 py-1.5 text-[13px] text-accent-ink disabled:opacity-60"
+            >
+              إسناد
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <div>

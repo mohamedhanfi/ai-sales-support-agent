@@ -35,6 +35,8 @@ export interface Message {
   status?: MessageStatus;
   deliveryError?: string | null;
   sources?: string[];
+  /** Staff-only note: visible in the inbox, never sent to the customer. */
+  isInternal?: boolean;
 }
 
 export interface Conversation {
@@ -51,6 +53,7 @@ export interface Conversation {
   messages: Message[];
   lastMessagePreview?: string | null;
   aiSources?: string[];
+  customerConversations?: number;
 }
 
 export interface Product {

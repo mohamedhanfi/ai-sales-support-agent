@@ -12,14 +12,16 @@ import {
   type Message,
 } from "@/lib/types";
 import { formatClock, formatDateTime } from "@/lib/time";
+import { SAVED_REPLIES } from "@/lib/saved-replies";
 
 interface ConversationPaneProps {
   conversation: Conversation | null;
   onBack: () => void;
-  onAssign: (id: number) => void;
+  onAssign: (id: number, userId?: number) => void;
   onReturnToAi: (id: number) => void;
   onResolve: (id: number) => void;
   onSend: (id: number, text: string) => void;
+  onNote: (id: number, text: string) => void;
 }
 
 function MessageRow({ message }: { message: Message }) {
@@ -28,6 +30,24 @@ function MessageRow({ message }: { message: Message }) {
       <p className="mx-auto max-w-[85%] rounded-md border border-line bg-surface px-2.5 py-1 text-center text-[12px] text-muted">
         {message.text}
       </p>
+    );
+  }
+
+  if (message.isInternal) {
+    return (
+      <div className="flex justify-center">
+        <div className="w-full max-w-[85%] rounded-xl border border-dashed border-warn bg-warn-bg px-3 py-2 text-sm leading-relaxed">
+          <p className="mb-1 text-[11px] font-semibold text-warn">
+            ملاحظة داخلية — العميل مش بيشوفها
+          </p>
+          <p className="whitespace-pre-wrap">{message.text}</p>
+          <p className="mt-1 text-[11px] text-muted">
+            <time dateTime={message.at} title={formatDateTime(message.at)}>
+              {formatClock(message.at)}
+            </time>
+          </p>
+        </div>
+      </div>
     );
   }
 
@@ -90,6 +110,7 @@ export function ConversationPane({
   onReturnToAi,
   onResolve,
   onSend,
+  onNote,
 }: ConversationPaneProps) {
   const [draft, setDraft] = useState(() => {
     if (typeof window === "undefined" || !conversation) return "";
@@ -100,6 +121,8 @@ export function ConversationPane({
     }
   });
   const [armed, setArmed] = useState<"return" | "resolve" | null>(null);
+  const [composerMode, setComposerMode] = useState<"reply" | "note">("reply");
+  const [messageQuery, setMessageQuery] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -138,6 +161,15 @@ export function ConversationPane({
     conversation.channel === "whatsapp" && !conversation.withinServiceWindow;
   const canReply = conversation.status === "HUMAN_HANDLING" && !outsideWindow;
   const resolved = conversation.status === "RESOLVED";
+  const canNote = !resolved;
+  const composerDisabled =
+    composerMode === "note" ? !canNote : !canReply;
+  const queryTerm = messageQuery.trim().toLowerCase();
+  const visibleMessages = queryTerm
+    ? conversation.messages.filter((m) =>
+        m.text.toLowerCase().includes(queryTerm),
+      )
+    : conversation.messages;
 
   const note = resolved
     ? "المحادثة مقفولة. لو العميل كتب خلال 24 ساعة بتتفتح تاني."
@@ -162,11 +194,15 @@ export function ConversationPane({
   };
 
   const submit = () => {
-    if (!canReply || !draft.trim()) {
+    if (composerDisabled || !draft.trim()) {
       return;
     }
 
-    onSend(conversation.id, draft);
+    if (composerMode === "note") {
+      onNote(conversation.id, draft);
+    } else {
+      onSend(conversation.id, draft);
+    }
     setDraft("");
   };
 
@@ -244,15 +280,37 @@ export function ConversationPane({
         </div>
       </header>
 
+      <div className="flex items-center gap-2 border-b border-line bg-surface px-4 py-2">
+        <input
+          type="search"
+          value={messageQuery}
+          onChange={(event) => setMessageQuery(event.target.value)}
+          placeholder="ابحث في نص المحادثة"
+          aria-label="البحث في نص المحادثة"
+          className="w-52 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-[13px] placeholder:text-muted"
+        />
+        {queryTerm ? (
+          <span className="text-[12px] text-muted">
+            {visibleMessages.length} رسالة مطابقة
+          </span>
+        ) : null}
+      </div>
+
       <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto bg-bg px-4 py-4">
-        {conversation.messages.map((message) => (
-          <MessageRow key={message.id} message={message} />
-        ))}
+        {visibleMessages.length === 0 && queryTerm ? (
+          <p className="py-8 text-center text-sm text-muted">
+            مفيش رسائل مطابقة للبحث ده
+          </p>
+        ) : (
+          visibleMessages.map((message) => (
+            <MessageRow key={message.id} message={message} />
+          ))
+        )}
         <div ref={endRef} />
       </div>
 
       <div className="border-t border-line bg-surface px-4 py-3">
-        {note && (
+        {composerMode === "reply" && note && (
           <p
             className={`mb-2 rounded-lg px-2.5 py-1.5 text-[12px] ${
               outsideWindow ? "bg-warn-bg text-warn" : "bg-bg text-muted"
@@ -261,6 +319,59 @@ export function ConversationPane({
             {note}
           </p>
         )}
+
+        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setComposerMode("reply")}
+            aria-pressed={composerMode === "reply"}
+            className={`rounded-full border px-2.5 py-0.5 text-[12px] ${
+              composerMode === "reply"
+                ? "border-ink bg-ink text-bg"
+                : "border-line text-muted hover:bg-bg"
+            }`}
+          >
+            رد للعميل
+          </button>
+          <button
+            type="button"
+            onClick={() => setComposerMode("note")}
+            aria-pressed={composerMode === "note"}
+            className={`rounded-full border px-2.5 py-0.5 text-[12px] ${
+              composerMode === "note"
+                ? "border-warn bg-warn-bg text-warn"
+                : "border-line text-muted hover:bg-bg"
+            }`}
+          >
+            ملاحظة داخلية
+          </button>
+          {composerMode === "note" ? (
+            <span className="text-[11px] text-warn">
+              العميل مش بيشوف الملاحظة دي
+            </span>
+          ) : (
+            <details className="relative text-[12px] text-muted">
+              <summary className="cursor-pointer rounded-full border border-line px-2.5 py-0.5 hover:bg-bg">
+                ردود جاهزة
+              </summary>
+              <div className="absolute bottom-full start-0 z-10 mt-1 w-72 space-y-1 rounded-xl border border-line bg-surface p-2 shadow-lg">
+                {SAVED_REPLIES.map((reply) => (
+                  <button
+                    key={reply.id}
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => (prev.trim() ? `${prev}\n${reply.text}` : reply.text))
+                    }
+                    className="block w-full rounded-lg px-2 py-1.5 text-start hover:bg-bg"
+                  >
+                    <span className="block font-medium text-fg">{reply.label}</span>
+                    <span className="block truncate text-[11px]">{reply.text}</span>
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
 
         <form
           onSubmit={(event) => {
@@ -280,18 +391,20 @@ export function ConversationPane({
                 submit();
               }
             }}
-            disabled={!canReply}
-            placeholder="اكتب ردك"
+            disabled={composerDisabled}
+            placeholder={
+              composerMode === "note" ? "اكتب ملاحظة داخلية للفريق" : "اكتب ردك"
+            }
             aria-label="نص الرد"
             className="min-h-11 flex-1 resize-none rounded-lg border border-line bg-bg px-3 py-2 text-sm placeholder:text-muted disabled:opacity-60"
           />
           <button
             type="submit"
-            disabled={!canReply || !draft.trim()}
+            disabled={composerDisabled || !draft.trim()}
             className={`${buttonBase} flex items-center gap-1.5 bg-accent text-accent-ink hover:opacity-90`}
           >
             <SendIcon className="size-4" />
-            إرسال
+            {composerMode === "note" ? "حفظ الملاحظة" : "إرسال"}
           </button>
         </form>
       </div>

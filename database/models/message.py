@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -59,6 +60,9 @@ class Message(Base):
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
     message_status: Mapped[str] = mapped_column(String(20), default="received")
     delivery_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Internal staff notes live in the same timeline but must never be
+    # delivered to the customer (chat polling filters them out).
+    is_internal: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")

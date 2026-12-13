@@ -172,6 +172,11 @@ def _clear_login_failures(keys: tuple[str, ...]) -> None:
             _login_failures.pop(key, None)
 
 
+def get_db_session():
+    with session_scope() as session:
+        yield session
+
+
 def get_current_user(request: Request) -> User:
     if _secret() is None:
         raise HTTPException(
@@ -275,6 +280,20 @@ def logout(response: Response) -> dict[str, str]:
 def me(user: Annotated[User, Depends(get_current_user)]) -> UserResponse:
     return UserResponse(id=user.id, name=user.name, email=user.email,
                         role=user.role)
+
+
+@router.get("/users", response_model=list[UserResponse])
+def list_users(
+    session: Annotated[Session, Depends(get_db_session)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> list[UserResponse]:
+    """Staff directory for conversation assignment (session required)."""
+
+    rows = session.scalars(select(User).order_by(User.id)).all()
+    return [
+        UserResponse(id=row.id, name=row.name, email=row.email, role=row.role)
+        for row in rows
+    ]
 
 
 __all__ = ["router", "get_current_user", "require_role"]
