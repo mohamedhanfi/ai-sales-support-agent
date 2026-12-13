@@ -70,6 +70,11 @@ class Conversation(Base):
         DateTime, nullable=True
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Staff follow-up snooze: while set and in the future the conversation is
+    # parked in the inbox; clearing it resumes normal handling.
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Free-form staff labels (VIP, payment follow-up...) shown as chips.
+    tags: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # Code-driven product funnel state (SID 5.2 / 12.3). Owned by backend/.
     funnel_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 

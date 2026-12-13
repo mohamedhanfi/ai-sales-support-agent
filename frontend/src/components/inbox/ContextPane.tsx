@@ -1,24 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import type { StaffUser } from "@/lib/api";
+import {
+  getCustomerConversations,
+  type BackendConversation,
+  type StaffUser,
+} from "@/lib/api";
+import { formatRelative } from "@/lib/time";
 import {
   CHANNEL_LABEL,
   PRIORITY_HINT,
   PRIORITY_LABEL,
   REASON_LABEL,
+  STATUS_LABEL,
   type Conversation,
 } from "@/lib/types";
+
+const QUICK_TAGS = ["VIP", "متابعة دفع", "شكوى مكررة", "عميل جديد"];
 
 export function ContextPane({
   conversation,
   users = [],
   onAssign,
+  onTags,
+  onSelectConversation,
 }: {
   conversation: Conversation | null;
   users?: StaffUser[];
   onAssign?: (id: number, userId?: number) => void;
+  onTags?: (id: number, tags: string[]) => void;
+  onSelectConversation?: (id: number) => void;
 }) {
   const [assignState, setAssignState] = useState<{
     convId: number | null;
@@ -28,6 +40,24 @@ export function ContextPane({
     conversation && assignState.convId === conversation.id
       ? assignState.userId
       : "";
+  const [newTag, setNewTag] = useState("");
+  const [history, setHistory] = useState<BackendConversation[]>([]);
+
+  const customerId = conversation?.customerId;
+  useEffect(() => {
+    if (!customerId) return;
+    let active = true;
+    getCustomerConversations(customerId)
+      .then((rows) => {
+        if (active) setHistory(rows);
+      })
+      .catch(() => {
+        if (active) setHistory([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [customerId]);
   if (!conversation) {
     return (
       <aside className="w-full border-s border-line bg-surface p-4">
@@ -125,6 +155,109 @@ export function ContextPane({
             </button>
           </div>
         ) : null}
+      </div>
+
+      <div>
+        <h3 className="text-[13px] font-semibold">وسوم المحادثة</h3>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {[...QUICK_TAGS, ...(conversation.tags ?? []).filter((t) => !QUICK_TAGS.includes(t))].map(
+            (tag) => {
+              const active = (conversation.tags ?? []).includes(tag);
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={!onTags}
+                  onClick={() => {
+                    const current = conversation.tags ?? [];
+                    const next = active
+                      ? current.filter((t) => t !== tag)
+                      : [...current, tag];
+                    onTags?.(conversation.id, next);
+                  }}
+                  className={`rounded-full border px-2.5 py-0.5 text-[12px] ${
+                    active
+                      ? "border-ink bg-ink text-bg"
+                      : "border-line text-muted hover:bg-bg"
+                  }`}
+                >
+                  {tag}
+                </button>
+              );
+            },
+          )}
+        </div>
+        {onTags ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const tag = newTag.trim();
+              if (!tag) return;
+              const current = conversation.tags ?? [];
+              if (!current.includes(tag)) {
+                onTags(conversation.id, [...current, tag]);
+              }
+              setNewTag("");
+            }}
+            className="mt-2 flex items-center gap-1.5"
+          >
+            <input
+              value={newTag}
+              onChange={(event) => setNewTag(event.target.value)}
+              placeholder="وسم جديد"
+              aria-label="وسم جديد"
+              maxLength={30}
+              className="min-w-0 flex-1 rounded-lg border border-line bg-bg px-2 py-1.5 text-[13px]"
+            />
+            <button
+              type="submit"
+              disabled={!newTag.trim()}
+              className="rounded-lg border border-line px-2.5 py-1.5 text-[13px] hover:bg-bg disabled:opacity-60"
+            >
+              إضافة
+            </button>
+          </form>
+        ) : null}
+      </div>
+
+      <div>
+        <h3 className="text-[13px] font-semibold">محادثات العميل السابقة</h3>
+        {history.length === 0 ? (
+          <p className="mt-1 text-[12px] text-muted">لا سجل محادثات متاح</p>
+        ) : (
+          <ul className="mt-1.5 space-y-1">
+            {history.map((row) => {
+              const current = row.id === conversation.id;
+              return (
+                <li key={row.id}>
+                  <button
+                    type="button"
+                    disabled={current || !onSelectConversation}
+                    onClick={() => onSelectConversation?.(row.id)}
+                    className={`block w-full rounded-md border border-line px-2 py-1.5 text-start text-[12px] ${
+                      current ? "bg-soft" : "hover:bg-bg"
+                    }`}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="font-medium">
+                        {STATUS_LABEL[row.status as keyof typeof STATUS_LABEL] ??
+                          row.status}
+                        {current ? " · الحالية" : ""}
+                      </span>
+                      <span className="text-muted">
+                        {formatRelative(row.updated_at)}
+                      </span>
+                    </span>
+                    <span className="block truncate text-muted">
+                      {row.last_message_preview ?? "لا توجد رسائل"}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
 
       <div>

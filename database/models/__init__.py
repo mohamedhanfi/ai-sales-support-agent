@@ -4,7 +4,7 @@ Importing this package registers every table on ``Base.metadata`` so Alembic
 autogenerate and the test fixtures see the full schema.
 """
 
-from database.models.ai import AiJob, AiRun
+from database.models.ai import AiJob, AiReplyFeedback, AiRun
 from database.models.base import Base, utcnow
 from database.models.conversation import Conversation
 from database.models.customer import Customer
@@ -16,6 +16,7 @@ from database.models.user import User
 
 __all__ = [
     "AiJob",
+    "AiReplyFeedback",
     "AiRun",
     "Base",
     "Conversation",

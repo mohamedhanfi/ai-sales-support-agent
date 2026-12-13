@@ -150,10 +150,13 @@ export type BackendAiRun = {
 
 export type BackendConversation = {
   id: number;
+  customer_id?: number;
   channel: string;
   status: string;
   priority: string | null;
   assigned_user_id: number | null;
+  snoozed_until?: string | null;
+  tags?: string[];
   customer_name: string | null;
   last_message_preview: string | null;
   handoff_reason: string | null;
@@ -176,6 +179,7 @@ export type BackendMessage = {
   message_status: string;
   delivery_error: string | null;
   is_internal?: boolean;
+  feedback_rating?: string | null;
   created_at: string;
 };
 
@@ -244,6 +248,41 @@ export function createInternalNote(
   });
 }
 
+export function snoozeConversation(
+  id: number,
+  snoozedUntil: string | null,
+): Promise<{ status: string; snoozed_until: string | null }> {
+  return postJson(`/api/conversations/${id}/snooze`, {
+    snoozed_until: snoozedUntil,
+  });
+}
+
+export function setConversationTags(
+  id: number,
+  tags: string[],
+): Promise<{ tags: string[] }> {
+  return postJson(`/api/conversations/${id}/tags`, { tags });
+}
+
+export function getCustomerConversations(
+  customerId: number,
+): Promise<BackendConversation[]> {
+  return getJson<BackendConversation[]>(
+    `/api/conversations/customers/${customerId}/conversations`,
+  );
+}
+
+export function sendAiFeedback(
+  conversationId: number,
+  messageId: number,
+  rating: "up" | "down",
+): Promise<{ message_id: number; rating: string }> {
+  return postJson(
+    `/api/conversations/${conversationId}/messages/${messageId}/feedback`,
+    { rating },
+  );
+}
+
 export type AnalyticsSummary = {
   range_days: number;
   conversations_total: number;
@@ -255,6 +294,9 @@ export type AnalyticsSummary = {
   messages_by_sender: Record<string, number>;
   ai_runs_total: number;
   blocked_total: number;
+  blocked_previous_total: number;
+  feedback_up: number;
+  feedback_down: number;
   avg_ai_latency_ms: number | null;
 };
 
@@ -266,6 +308,7 @@ export type BlockedReply = {
   blocked_reason: string | null;
   stage: string | null;
   trigger_preview: string | null;
+  review_status: string;
   created_at: string;
 };
 
@@ -290,6 +333,13 @@ export function listBlockedReplies(
 
 export function listKnowledgeGaps(rangeDays: number): Promise<KnowledgeGap[]> {
   return getJson<KnowledgeGap[]>(`/api/analytics/knowledge-gaps?range_days=${rangeDays}`);
+}
+
+export function reviewBlockedReply(
+  runId: number,
+  status: "pending" | "reviewed" | "action_needed",
+): Promise<{ id: number; review_status: string }> {
+  return postJson(`/api/analytics/blocked-replies/${runId}/review`, { status });
 }
 
 export type ChatSession = { session_token: string; conversation_id: number };

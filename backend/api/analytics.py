@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -20,10 +20,19 @@ from backend.api.auth import get_current_user
 from backend.schemas.analytics import (
     AnalyticsSummary,
     BlockedReplyItem,
+    BlockedReviewRequest,
     KnowledgeGapItem,
     ReasonCount,
 )
-from database.models import AiRun, Conversation, Customer, HandoffEvent, Message, User
+from database.models import (
+    AiReplyFeedback,
+    AiRun,
+    Conversation,
+    Customer,
+    HandoffEvent,
+    Message,
+    User,
+)
 from database.models.base import utcnow
 from database.session import session_scope
 
@@ -117,6 +126,23 @@ def summary(
             AiRun.latency_ms.is_not(None),
         )
     )
+    previous_since = since - timedelta(days=range_days)
+    blocked_previous_total = (
+        session.scalar(
+            select(func.count(AiRun.id)).where(
+                AiRun.created_at >= previous_since,
+                AiRun.created_at < since,
+                AiRun.blocked_reason.is_not(None),
+            )
+        )
+        or 0
+    )
+    feedback_rows = session.execute(
+        select(AiReplyFeedback.rating, func.count(AiReplyFeedback.id))
+        .where(AiReplyFeedback.created_at >= since)
+        .group_by(AiReplyFeedback.rating)
+    ).all()
+    feedback_counts = {rating: count for rating, count in feedback_rows}
 
     return AnalyticsSummary(
         range_days=range_days,
@@ -131,6 +157,9 @@ def summary(
         messages_by_sender={sender: count for sender, count in sender_rows},
         ai_runs_total=ai_runs_total,
         blocked_total=blocked_total,
+        blocked_previous_total=blocked_previous_total,
+        feedback_up=feedback_counts.get("up", 0),
+        feedback_down=feedback_counts.get("down", 0),
         avg_ai_latency_ms=float(avg_latency) if avg_latency is not None else None,
     )
 
@@ -166,6 +195,7 @@ def blocked_replies(
             trigger_preview=(
                 trigger.content[:120] if trigger and trigger.content else None
             ),
+            review_status=run.review_status or "pending",
             created_at=run.created_at,
         )
         for run, conversation, customer, trigger in rows
@@ -232,3 +262,21 @@ def knowledge_gaps(
             reason="missing_information", count=count, examples=examples
         )
     ]
+
+
+@router.post("/blocked-replies/{run_id}/review")
+def review_blocked_reply(
+    run_id: int = Path(ge=1),
+    payload: BlockedReviewRequest = ...,
+    session: SessionDep = ...,
+    user: CurrentUserDep = ...,
+) -> dict[str, object]:
+    """Mark a blocked reply as reviewed or action-needed."""
+
+    run = session.get(AiRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="ai run not found")
+
+    run.review_status = payload.status
+    session.commit()
+    return {"id": run.id, "review_status": run.review_status}

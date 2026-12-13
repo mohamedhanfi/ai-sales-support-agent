@@ -13,6 +13,9 @@ import {
   getMessages,
   getConversation,
   assignConversation as apiAssign,
+  snoozeConversation as apiSnooze,
+  setConversationTags as apiSetTags,
+  sendAiFeedback as apiFeedback,
   returnToAi as apiReturnToAi,
   resolveConversation as apiResolve,
   sendHumanReply as apiSend,
@@ -102,6 +105,10 @@ function toMessage(m: BackendMessage): Message {
     status: m.message_status as Message["status"],
     deliveryError: m.delivery_error,
     isInternal: m.is_internal ?? false,
+    feedback:
+      m.feedback_rating === "up" || m.feedback_rating === "down"
+        ? m.feedback_rating
+        : null,
   };
 }
 
@@ -111,6 +118,7 @@ function toConversation(
 ): Conversation {
   return {
     id: c.id,
+    customerId: c.customer_id,
     customerName: c.customer_name ?? `عميل ${c.id}`,
     channel: c.channel as Conversation["channel"],
     customerRef:
@@ -120,6 +128,8 @@ function toConversation(
     handoffReason: (c.handoff_reason ?? null) as HandoffReason | null,
     assignee: c.assigned_user_id ? String(c.assigned_user_id) : null,
     updatedAt: c.updated_at,
+    snoozedUntil: c.snoozed_until ?? null,
+    tags: c.tags ?? [],
     withinServiceWindow: true,
     messages: messages.map(toMessage),
     lastMessagePreview: c.last_message_preview,
@@ -140,6 +150,7 @@ export function InboxView() {
   });
   const [filter, setFilter] = useState<ConversationStatus | "all">("all");
   const [channelFilter, setChannelFilter] = useState<Channel | "all">("all");
+  const [tagFilter, setTagFilter] = useState<string>("all");
   const [urgentOnly, setUrgentOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -238,10 +249,13 @@ export function InboxView() {
               ...toConversation(
                 {
                   id: detail.id,
+                  customer_id: c.customerId ?? detail.customer_id,
                   channel: detail.channel,
                   status: detail.status,
                   priority: detail.priority,
                   assigned_user_id: detail.assigned_user_id,
+                  snoozed_until: detail.snoozed_until ?? null,
+                  tags: detail.tags ?? [],
                   customer_name: c.customerName,
                   last_message_preview: c.lastMessagePreview ?? null,
                   handoff_reason: detail.handoff_reason,
@@ -283,11 +297,22 @@ export function InboxView() {
     };
   }, [selectedId]);
 
+  const allTags = useMemo(
+    () =>
+      Array.from(
+        new Set(conversations.flatMap((c) => c.tags ?? [])),
+      ).sort(),
+    [conversations],
+  );
+
   const visibleConversations = useMemo(() => {
     const term = query.trim().toLowerCase();
     return conversations.filter((conversation) => {
       if (filter !== "all" && conversation.status !== filter) return false;
       if (channelFilter !== "all" && conversation.channel !== channelFilter) {
+        return false;
+      }
+      if (tagFilter !== "all" && !(conversation.tags ?? []).includes(tagFilter)) {
         return false;
       }
       if (
@@ -308,7 +333,7 @@ export function InboxView() {
         (conversation.lastMessagePreview ?? "");
       return haystack.toLowerCase().includes(term);
     });
-  }, [conversations, filter, channelFilter, urgentOnly, query]);
+  }, [conversations, filter, channelFilter, tagFilter, urgentOnly, query]);
 
   // Keyboard shortcuts: j/k or arrows move in the list, r focuses the reply.
   useEffect(() => {
@@ -420,6 +445,43 @@ export function InboxView() {
     [reloadMessages],
   );
 
+  const onSnooze = useCallback(
+    async (id: number, snoozedUntil: string | null) => {
+      try {
+        await apiSnooze(id, snoozedUntil);
+        await reloadMessages(id);
+        await refreshList();
+      } catch {
+        /* ignore */
+      }
+    },
+    [reloadMessages, refreshList],
+  );
+
+  const onTags = useCallback(
+    async (id: number, tags: string[]) => {
+      try {
+        await apiSetTags(id, tags);
+        await refreshList();
+      } catch {
+        /* ignore */
+      }
+    },
+    [refreshList],
+  );
+
+  const onFeedback = useCallback(
+    async (conversationId: number, messageId: number, rating: "up" | "down") => {
+      try {
+        await apiFeedback(conversationId, messageId, rating);
+        await reloadMessages(conversationId);
+      } catch {
+        /* ignore */
+      }
+    },
+    [reloadMessages],
+  );
+
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)_300px]">
       <h1 className="sr-only">صندوق الوارد</h1>
@@ -438,6 +500,9 @@ export function InboxView() {
           onFilterChange={setFilter}
           channelFilter={channelFilter}
           onChannelFilterChange={setChannelFilter}
+          tagFilter={tagFilter}
+          onTagFilterChange={setTagFilter}
+          allTags={allTags}
           urgentOnly={urgentOnly}
           onUrgentOnlyChange={setUrgentOnly}
           loading={loading}
@@ -462,6 +527,8 @@ export function InboxView() {
           onResolve={onResolve}
           onSend={onSend}
           onNote={onNote}
+          onSnooze={onSnooze}
+          onFeedback={onFeedback}
         />
       </div>
 
@@ -470,6 +537,8 @@ export function InboxView() {
           conversation={selected}
           users={users}
           onAssign={onAssign}
+          onTags={onTags}
+          onSelectConversation={setSelectedId}
         />
       </div>
     </div>

@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState } from "react";
+
 import { PriorityBadge, StatusBadge } from "@/components/badges";
 import { SearchIcon } from "@/components/icons";
 import {
@@ -28,6 +30,9 @@ interface ConversationListProps {
   onFilterChange: (value: ConversationStatus | "all") => void;
   channelFilter: Channel | "all";
   onChannelFilterChange: (value: Channel | "all") => void;
+  tagFilter: string;
+  onTagFilterChange: (value: string) => void;
+  allTags: string[];
   urgentOnly: boolean;
   onUrgentOnlyChange: (value: boolean) => void;
   loading: boolean;
@@ -47,6 +52,9 @@ export function ConversationList({
   onFilterChange,
   channelFilter,
   onChannelFilterChange,
+  tagFilter,
+  onTagFilterChange,
+  allTags,
   urgentOnly,
   onUrgentOnlyChange,
   loading,
@@ -55,6 +63,16 @@ export function ConversationList({
   lastUpdated,
   onRefresh,
 }: ConversationListProps) {
+  const [nowMs, setNowMs] = useState(0);
+
+  useEffect(() => {
+    // Initial clock sync for snooze labels is intentional.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
   return (
     <section className="flex min-h-0 flex-1 flex-col border-e border-line bg-surface">
       <div className="border-b border-line px-3.5 pb-2.5 pt-3.5">
@@ -122,6 +140,21 @@ export function ConversationList({
           >
             عاجل فقط
           </button>
+          {allTags.length > 0 ? (
+            <select
+              value={tagFilter}
+              onChange={(event) => onTagFilterChange(event.target.value)}
+              aria-label="فلترة حسب الوسم"
+              className="rounded-full border border-line bg-surface px-2 py-0.5 text-[12px] text-muted"
+            >
+              <option value="all">كل الوسوم</option>
+              {allTags.map((tag) => (
+                <option key={tag} value={tag}>
+                  {tag}
+                </option>
+              ))}
+            </select>
+          ) : null}
         </div>
       </div>
 
@@ -202,6 +235,24 @@ export function ConversationList({
                       {conversation.status === "NEEDS_ATTENTION" && (
                         <PriorityBadge priority={conversation.priority} />
                       )}
+                      {conversation.snoozedUntil &&
+                      new Date(conversation.snoozedUntil).getTime() >
+                        nowMs ? (
+                        <span
+                          className="rounded-full bg-soft px-2 py-0.5 text-[10px] text-muted"
+                          title={formatDateTime(conversation.snoozedUntil)}
+                        >
+                          مؤجل حتى {formatRelative(conversation.snoozedUntil)}
+                        </span>
+                      ) : null}
+                      {(conversation.tags ?? []).slice(0, 2).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-full border border-line px-2 py-0.5 text-[10px] text-muted"
+                        >
+                          {tag}
+                        </span>
+                      ))}
                     </span>
                   </button>
                 </li>

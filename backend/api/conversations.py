@@ -26,14 +26,19 @@ from backend.schemas.conversations import (
     ConversationCreate,
     ConversationListItem,
     ConversationResponse,
+    FeedbackRequest,
+    FeedbackResponse,
     InternalNoteCreate,
     MessageCreate,
     MessageResponse,
     ResolveRequest,
     ReturnToAiRequest,
+    SnoozeRequest,
+    TagsRequest,
 )
 from database.models import (
     AiJob,
+    AiReplyFeedback,
     AiRun,
     Conversation,
     Customer,
@@ -156,10 +161,13 @@ def list_conversations(
         handoff = handoffs.get(handoff_id)
         out.append(ConversationListItem(
             id=c.id,
+            customer_id=c.customer_id,
             channel=c.channel,
             status=c.status,
             priority=c.priority,
             assigned_user_id=c.assigned_user_id,
+            snoozed_until=c.snoozed_until,
+            tags=list(c.tags or []),
             customer_name=c.customer.display_name if c.customer else None,
             last_message_preview=(last.content[:80] if last and last.content else None),
             handoff_reason=handoff.reason if handoff else None,
@@ -196,6 +204,8 @@ def get_conversation(
         status=conversation.status,
         priority=conversation.priority,
         assigned_user_id=conversation.assigned_user_id,
+        snoozed_until=conversation.snoozed_until,
+        tags=list(conversation.tags or []),
         started_at=conversation.started_at,
         updated_at=conversation.updated_at,
         last_customer_message_at=conversation.last_customer_message_at,
@@ -271,7 +281,23 @@ def list_messages(
         .where(Message.conversation_id == conversation_id)
         .order_by(Message.id.asc())
     ).scalars().all()
-    return [MessageResponse.model_validate(message) for message in messages]
+
+    feedback_by_message = {
+        row.message_id: row.rating
+        for row in session.execute(
+            select(AiReplyFeedback).where(
+                AiReplyFeedback.staff_user_id == user.id,
+                AiReplyFeedback.message_id.in_([m.id for m in messages]),
+            )
+        ).scalars()
+    } if messages else {}
+
+    out = []
+    for message in messages:
+        item = MessageResponse.model_validate(message)
+        item.feedback_rating = feedback_by_message.get(message.id)
+        out.append(item)
+    return out
 
 
 # ── create conversation + message (used by channel adapters) ─────────
@@ -551,3 +577,184 @@ def resolve_conversation(
     session.commit()
 
     return {"status": "resolved"}
+
+
+# ── staff productivity: snooze, tags, feedback, customer history ─────
+
+@router.post("/{conversation_id}/snooze")
+def snooze_conversation(
+    conversation_id: int = Path(ge=1),
+    payload: SnoozeRequest = ...,
+    session: SessionDep = ...,
+    user: CurrentUserDep = ...,
+) -> dict[str, object]:
+    """Park a conversation until a deadline (null clears the snooze)."""
+
+    conversation = session.get(Conversation, conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="conversation not found")
+
+    deadline = payload.snoozed_until
+    if deadline is not None:
+        if deadline.tzinfo is not None:
+            deadline = deadline.astimezone(timezone.utc).replace(tzinfo=None)
+        if deadline <= utcnow():
+            raise HTTPException(
+                status_code=422, detail="snoozed_until must be in the future"
+            )
+
+    conversation.snoozed_until = deadline
+    conversation.updated_at = utcnow()
+    session.add(Message(
+        conversation_id=conversation_id,
+        sender_type="system",
+        message_type="text",
+        content=(
+            "تم تأجيل المحادثة للمتابعة لاحقًا"
+            if deadline is not None
+            else "تم إلغاء تأجيل المحادثة"
+        ),
+        message_status="sent",
+    ))
+    session.commit()
+    return {
+        "status": "snoozed" if deadline is not None else "unsnoozed",
+        "snoozed_until": deadline.isoformat() if deadline else None,
+    }
+
+
+@router.post("/{conversation_id}/tags")
+def set_conversation_tags(
+    conversation_id: int = Path(ge=1),
+    payload: TagsRequest = ...,
+    session: SessionDep = ...,
+    user: CurrentUserDep = ...,
+) -> dict[str, object]:
+    """Replace a conversation's staff tags (trimmed, deduped, <=30 chars)."""
+
+    conversation = session.get(Conversation, conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="conversation not found")
+
+    cleaned: list[str] = []
+    for raw in payload.tags:
+        tag = raw.strip()
+        if not tag:
+            continue
+        if len(tag) > 30:
+            raise HTTPException(status_code=422, detail="tag too long")
+        if tag not in cleaned:
+            cleaned.append(tag)
+
+    conversation.tags = cleaned
+    conversation.updated_at = utcnow()
+    session.commit()
+    return {"tags": cleaned}
+
+
+@router.post(
+    "/{conversation_id}/messages/{message_id}/feedback",
+    response_model=FeedbackResponse,
+)
+def rate_ai_reply(
+    conversation_id: int = Path(ge=1),
+    message_id: int = Path(ge=1),
+    payload: FeedbackRequest = ...,
+    session: SessionDep = ...,
+    user: CurrentUserDep = ...,
+) -> FeedbackResponse:
+    """Record the current staff member's up/down rating of an AI reply."""
+
+    message = session.get(Message, message_id)
+    if (
+        message is None
+        or message.conversation_id != conversation_id
+        or message.sender_type != "ai"
+    ):
+        raise HTTPException(status_code=404, detail="ai message not found")
+
+    existing = session.scalar(
+        select(AiReplyFeedback).where(
+            AiReplyFeedback.message_id == message_id,
+            AiReplyFeedback.staff_user_id == user.id,
+        )
+    )
+    if existing is None:
+        session.add(AiReplyFeedback(
+            message_id=message_id,
+            conversation_id=conversation_id,
+            staff_user_id=user.id,
+            rating=payload.rating,
+        ))
+    else:
+        existing.rating = payload.rating
+        existing.updated_at = utcnow()
+    session.commit()
+    return FeedbackResponse(message_id=message_id, rating=payload.rating)
+
+
+@router.get(
+    "/customers/{customer_id}/conversations",
+    response_model=list[ConversationListItem],
+)
+def list_customer_conversations(
+    customer_id: int = Path(ge=1),
+    session: SessionDep = ...,
+    user: CurrentUserDep = ...,
+    limit: int = Query(default=20, ge=1, le=50),
+) -> list[ConversationListItem]:
+    """A customer's conversation history for the context pane."""
+
+    customer = session.get(Customer, customer_id)
+    if customer is None:
+        raise HTTPException(status_code=404, detail="customer not found")
+
+    conversations = session.execute(
+        select(Conversation)
+        .where(Conversation.customer_id == customer_id)
+        .order_by(Conversation.updated_at.desc())
+        .limit(limit)
+    ).scalars().all()
+
+    out = []
+    for c in conversations:
+        last = session.scalar(
+            select(Message)
+            .where(
+                Message.conversation_id == c.id,
+                Message.is_internal.is_(False),
+            )
+            .order_by(Message.id.desc())
+            .limit(1)
+        )
+        handoff = session.scalar(
+            select(HandoffEvent)
+            .where(HandoffEvent.conversation_id == c.id)
+            .order_by(HandoffEvent.id.desc())
+            .limit(1)
+        )
+        count = session.scalar(
+            select(func.count(Message.id)).where(
+                Message.conversation_id == c.id
+            )
+        ) or 0
+        out.append(ConversationListItem(
+            id=c.id,
+            customer_id=c.customer_id,
+            channel=c.channel,
+            status=c.status,
+            priority=c.priority,
+            assigned_user_id=c.assigned_user_id,
+            snoozed_until=c.snoozed_until,
+            tags=list(c.tags or []),
+            customer_name=customer.display_name,
+            last_message_preview=(
+                last.content[:80] if last and last.content else None
+            ),
+            handoff_reason=handoff.reason if handoff else None,
+            started_at=c.started_at,
+            updated_at=c.updated_at,
+            last_customer_message_at=c.last_customer_message_at,
+            message_count=count,
+        ))
+    return out

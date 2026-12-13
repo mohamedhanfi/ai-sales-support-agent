@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -23,6 +24,9 @@ class AnalyticsSummary(BaseModel):
     messages_by_sender: dict[str, int]
     ai_runs_total: int
     blocked_total: int
+    blocked_previous_total: int = 0
+    feedback_up: int = 0
+    feedback_down: int = 0
     avg_ai_latency_ms: float | None = None
 
 
@@ -34,6 +38,7 @@ class BlockedReplyItem(BaseModel):
     blocked_reason: str | None = None
     stage: str | None = None
     trigger_preview: str | None = None
+    review_status: str = "pending"
     created_at: datetime
 
 
@@ -41,3 +46,7 @@ class KnowledgeGapItem(BaseModel):
     reason: str
     count: int
     examples: list[str] = []
+
+
+class BlockedReviewRequest(BaseModel):
+    status: Literal["pending", "reviewed", "action_needed"]

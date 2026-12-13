@@ -7,6 +7,7 @@ import {
   getAnalyticsSummary,
   listBlockedReplies,
   listKnowledgeGaps,
+  reviewBlockedReply,
   type AnalyticsSummary,
   type BlockedReply,
   type KnowledgeGap,
@@ -41,6 +42,12 @@ const BLOCKED_REASON_LABEL: Record<string, string> = {
   handoff_claim_without_tool: "وعد بتحويل بدون إجراء فعلي",
   unknown_product_or_brand: "منتج أو براند غير معروف",
   medical_claim: "ادعاء طبي",
+};
+
+const REVIEW_STATUS_LABEL: Record<string, string> = {
+  pending: "بانتظار المراجعة",
+  reviewed: "تمت مراجعتها",
+  action_needed: "محتاجة إصلاح",
 };
 
 function StatCard({
@@ -183,6 +190,16 @@ export function AnalyticsView() {
                 label="ردود محجوبة في الفترة"
                 value={summary.blocked_total}
                 alert={summary.blocked_total > 0}
+                sub={
+                  summary.blocked_previous_total > 0
+                    ? `الفترة السابقة: ${summary.blocked_previous_total} (${summary.blocked_total > summary.blocked_previous_total ? "+" : ""}${Math.round(((summary.blocked_total - summary.blocked_previous_total) / summary.blocked_previous_total) * 100)}%)`
+                    : undefined
+                }
+              />
+              <StatCard
+                label="تقييمات الموظفين لردود الـ AI"
+                value={summary.feedback_up + summary.feedback_down}
+                sub={`صح: ${summary.feedback_up} · غلط: ${summary.feedback_down}`}
               />
             </div>
 
@@ -276,6 +293,50 @@ export function AnalyticsView() {
                       >
                         {formatRelative(item.created_at)}
                       </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          item.review_status === "action_needed"
+                            ? "bg-bad-bg text-bad"
+                            : item.review_status === "reviewed"
+                              ? "bg-soft text-muted"
+                              : "bg-warn-bg text-warn"
+                        }`}
+                      >
+                        {REVIEW_STATUS_LABEL[item.review_status] ??
+                          item.review_status}
+                      </span>
+                      {item.review_status !== "reviewed" ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await reviewBlockedReply(item.id, "reviewed");
+                              setRefreshNonce((n) => n + 1);
+                            } catch {
+                              /* keep the list as-is on failure */
+                            }
+                          }}
+                          className="rounded-lg border border-line px-2 py-0.5 text-[11px] hover:bg-soft"
+                        >
+                          تمت المراجعة
+                        </button>
+                      ) : null}
+                      {item.review_status !== "action_needed" ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await reviewBlockedReply(item.id, "action_needed");
+                              setRefreshNonce((n) => n + 1);
+                            } catch {
+                              /* keep the list as-is on failure */
+                            }
+                          }}
+                          className="rounded-lg border border-bad/40 px-2 py-0.5 text-[11px] text-bad hover:bg-bad-bg"
+                        >
+                          محتاجة إصلاح
+                        </button>
+                      ) : null}
                       {item.trigger_preview ? (
                         <span className="w-full truncate text-muted">
                           {item.trigger_preview}

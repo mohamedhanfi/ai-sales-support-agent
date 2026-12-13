@@ -37,10 +37,13 @@ export interface Message {
   sources?: string[];
   /** Staff-only note: visible in the inbox, never sent to the customer. */
   isInternal?: boolean;
+  /** Current staff member's rating of this AI reply, when present. */
+  feedback?: "up" | "down" | null;
 }
 
 export interface Conversation {
   id: number;
+  customerId?: number;
   customerName: string;
   channel: Channel;
   customerRef: string;
@@ -54,6 +57,8 @@ export interface Conversation {
   lastMessagePreview?: string | null;
   aiSources?: string[];
   customerConversations?: number;
+  snoozedUntil?: string | null;
+  tags?: string[];
 }
 
 export interface Product {

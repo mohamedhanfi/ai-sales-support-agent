@@ -33,6 +33,8 @@ class ConversationBase(BaseModel):
     status: ConversationStatus = "AI_HANDLING"
     priority: str | None = None
     assigned_user_id: int | None = None
+    snoozed_until: datetime | None = None
+    tags: list[str] = []
 
 
 class ConversationCreate(ConversationBase):
@@ -98,6 +100,7 @@ class MessageResponse(MessageBase):
     id: int
     conversation_id: int
     created_at: datetime
+    feedback_rating: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -116,14 +119,36 @@ class ResolveRequest(BaseModel):
     pass
 
 
+class SnoozeRequest(BaseModel):
+    """Set a snooze deadline, or null to clear it."""
+
+    snoozed_until: datetime | None = None
+
+
+class TagsRequest(BaseModel):
+    tags: list[str] = Field(default_factory=list, max_length=10)
+
+
+class FeedbackRequest(BaseModel):
+    rating: Literal["up", "down"]
+
+
+class FeedbackResponse(BaseModel):
+    message_id: int
+    rating: str
+
+
 # ── Conversation list item (for list endpoint) ───────────────────────
 
 class ConversationListItem(BaseModel):
     id: int
+    customer_id: int
     channel: str
     status: ConversationStatus
     priority: str | None = None
     assigned_user_id: int | None = None
+    snoozed_until: datetime | None = None
+    tags: list[str] = []
     customer_name: str | None = None
     last_message_preview: str | None = None
     handoff_reason: HandoffReason | None = None

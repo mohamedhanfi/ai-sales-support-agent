@@ -12,6 +12,7 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -50,6 +51,10 @@ class AiRun(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The output-guard reason when the reply was blocked (SID 5.9, 9).
     blocked_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Staff review workflow for blocked replies: pending|reviewed|action_needed.
+    review_status: Mapped[str] = mapped_column(
+        String(20), default="pending", nullable=False
+    )
     latency_ms: Mapped[int | None] = mapped_column(nullable=True)
     prompt_tokens: Mapped[int | None] = mapped_column(nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(nullable=True)
@@ -61,6 +66,38 @@ class AiRun(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     conversation: Mapped["Conversation"] = relationship(back_populates="ai_runs")
+
+
+class AiReplyFeedback(Base):
+    """One staff member's up/down rating of a single AI reply."""
+
+    __tablename__ = "ai_reply_feedback"
+    __table_args__ = (
+        CheckConstraint(
+            "rating IN ('up', 'down')",
+            name="ck_ai_reply_feedback_rating",
+        ),
+        UniqueConstraint(
+            "message_id", "staff_user_id", name="uq_ai_reply_feedback_message_staff"
+        ),
+        Index("ix_ai_reply_feedback_conversation_id", "conversation_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), nullable=False
+    )
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    staff_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    rating: Mapped[str] = mapped_column(String(10), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
 
 
 class AiJob(Base):
@@ -97,6 +134,7 @@ class AiJob(Base):
 __all__ = [
     "AiRun",
     "AiJob",
+    "AiReplyFeedback",
     "AI_RUN_STATUSES",
     "AI_JOB_STATUSES",
 ]

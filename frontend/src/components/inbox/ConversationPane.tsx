@@ -22,9 +22,27 @@ interface ConversationPaneProps {
   onResolve: (id: number) => void;
   onSend: (id: number, text: string) => void;
   onNote: (id: number, text: string) => void;
+  onSnooze: (id: number, snoozedUntil: string | null) => void;
+  onFeedback: (
+    conversationId: number,
+    messageId: number,
+    rating: "up" | "down",
+  ) => void;
 }
 
-function MessageRow({ message }: { message: Message }) {
+function MessageRow({
+  message,
+  conversationId,
+  onFeedback,
+}: {
+  message: Message;
+  conversationId: number;
+  onFeedback?: (
+    conversationId: number,
+    messageId: number,
+    rating: "up" | "down",
+  ) => void;
+}) {
   if (message.sender === "system") {
     return (
       <p className="mx-auto max-w-[85%] rounded-md border border-line bg-surface px-2.5 py-1 text-center text-[12px] text-muted">
@@ -71,6 +89,39 @@ function MessageRow({ message }: { message: Message }) {
         ) : (
           <p className="whitespace-pre-wrap">{message.text}</p>
         )}
+        {message.sender === "ai" && onFeedback ? (
+          <span className="mt-1.5 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                onFeedback(conversationId, Number(message.id), "up")
+              }
+              aria-pressed={message.feedback === "up"}
+              className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                message.feedback === "up"
+                  ? "border-accent bg-accent text-accent-ink"
+                  : "border-line text-muted hover:bg-bg"
+              }`}
+            >
+              صح
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onFeedback(conversationId, Number(message.id), "down")
+              }
+              aria-pressed={message.feedback === "down"}
+              className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                message.feedback === "down"
+                  ? "border-bad bg-bad text-white"
+                  : "border-line text-muted hover:bg-bg"
+              }`}
+            >
+              غلط
+            </button>
+            <span className="text-[10px] text-muted">تقييم الموظف</span>
+          </span>
+        ) : null}
         <p className="mt-1 text-[11px] text-muted">
           <time dateTime={message.at} title={formatDateTime(message.at)}>
             {formatClock(message.at)}
@@ -111,6 +162,8 @@ export function ConversationPane({
   onResolve,
   onSend,
   onNote,
+  onSnooze,
+  onFeedback,
 }: ConversationPaneProps) {
   const [draft, setDraft] = useState(() => {
     if (typeof window === "undefined" || !conversation) return "";
@@ -123,6 +176,9 @@ export function ConversationPane({
   const [armed, setArmed] = useState<"return" | "resolve" | null>(null);
   const [composerMode, setComposerMode] = useState<"reply" | "note">("reply");
   const [messageQuery, setMessageQuery] = useState("");
+  const [showSnoozeOptions, setShowSnoozeOptions] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [nowMs, setNowMs] = useState(0);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -144,6 +200,20 @@ export function ConversationPane({
     const timer = setTimeout(() => setArmed(null), 3000);
     return () => clearTimeout(timer);
   }, [armed]);
+
+  useEffect(() => {
+    // Initial clock sync for the snooze label is intentional.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
@@ -206,6 +276,42 @@ export function ConversationPane({
     setDraft("");
   };
 
+  const snoozeForMs = (ms: number) => {
+    onSnooze(conversation.id, new Date(Date.now() + ms).toISOString());
+    setShowSnoozeOptions(false);
+  };
+
+  const snoozeUntilTomorrow = () => {
+    const target = new Date();
+    target.setDate(target.getDate() + 1);
+    target.setHours(9, 0, 0, 0);
+    onSnooze(conversation.id, target.toISOString());
+    setShowSnoozeOptions(false);
+  };
+
+  const copyTranscript = () => {
+    const labelFor = (message: Message) => {
+      if (message.isInternal) return "ملاحظة داخلية";
+      if (message.sender === "customer") return "العميل";
+      if (message.sender === "ai") return "المساعد";
+      if (message.sender === "system") return "النظام";
+      return "موظف";
+    };
+    const transcript = [
+      `محادثة ${conversation.customerName}`,
+      "",
+      ...conversation.messages.map(
+        (m) => `[${labelFor(m)} ${formatClock(m.at)}]\n${m.text}`,
+      ),
+    ].join("\n\n");
+    navigator.clipboard
+      .writeText(transcript)
+      .then(() => setCopied(true))
+      .catch(() => {
+        /* clipboard unavailable */
+      });
+  };
+
   const buttonBase =
     "rounded-lg px-3 py-1.5 text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-60";
 
@@ -264,6 +370,66 @@ export function ConversationPane({
               </button>
             ))}
 
+          {!resolved &&
+            (conversation.snoozedUntil &&
+            new Date(conversation.snoozedUntil).getTime() > nowMs ? (
+              <>
+                <span
+                  className="inline-flex items-center rounded-lg bg-soft px-2.5 py-1.5 text-[12px] text-muted"
+                  title={formatDateTime(conversation.snoozedUntil)}
+                >
+                  مؤجل حتى {formatDateTime(conversation.snoozedUntil)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSnooze(conversation.id, null)}
+                  className={`${buttonBase} border border-line hover:bg-bg`}
+                >
+                  إلغاء التأجيل
+                </button>
+              </>
+            ) : showSnoozeOptions ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => snoozeForMs(60 * 60 * 1000)}
+                  className={`${buttonBase} border border-line hover:bg-bg`}
+                >
+                  بعد ساعة
+                </button>
+                <button
+                  type="button"
+                  onClick={snoozeUntilTomorrow}
+                  className={`${buttonBase} border border-line hover:bg-bg`}
+                >
+                  غدًا
+                </button>
+                <button
+                  type="button"
+                  onClick={() => snoozeForMs(7 * 24 * 60 * 60 * 1000)}
+                  className={`${buttonBase} border border-line hover:bg-bg`}
+                >
+                  أسبوع
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowSnoozeOptions(true)}
+                className={`${buttonBase} border border-line hover:bg-bg`}
+              >
+                تأجيل
+              </button>
+            ))}
+
+          <button
+            type="button"
+            onClick={copyTranscript}
+            className={`${buttonBase} border border-line hover:bg-bg`}
+          >
+            {copied ? "اتنسخ ✓" : "نسخ المحادثة"}
+          </button>
+
           {!resolved && (
             <button
               type="button"
@@ -303,7 +469,12 @@ export function ConversationPane({
           </p>
         ) : (
           visibleMessages.map((message) => (
-            <MessageRow key={message.id} message={message} />
+            <MessageRow
+              key={message.id}
+              message={message}
+              conversationId={conversation.id}
+              onFeedback={onFeedback}
+            />
           ))
         )}
         <div ref={endRef} />
@@ -359,9 +530,17 @@ export function ConversationPane({
                   <button
                     key={reply.id}
                     type="button"
-                    onClick={() =>
-                      setDraft((prev) => (prev.trim() ? `${prev}\n${reply.text}` : reply.text))
-                    }
+                    onClick={() => {
+                      const filled = reply.text
+                        .replaceAll(
+                          "{customer_name}",
+                          conversation.customerName.split(" ")[0] ?? "",
+                        )
+                        .replaceAll("{order_number}", "[اكتب رقم الطلب]");
+                      setDraft((prev) =>
+                        prev.trim() ? `${prev}\n${filled}` : filled,
+                      );
+                    }}
                     className="block w-full rounded-lg px-2 py-1.5 text-start hover:bg-bg"
                   >
                     <span className="block font-medium text-fg">{reply.label}</span>
