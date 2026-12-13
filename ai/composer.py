@@ -17,6 +17,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from database.search.normalize import normalize_digits
+
 logger = logging.getLogger(__name__)
 
 _BLOCK_MARKER_RE = re.compile(r"\[\[block:([^\]]+)\]\]")
@@ -76,7 +78,30 @@ def compose_reply(
 
     composed = _BLOCK_MARKER_RE.sub(_replace, model_text)
 
-    # Auto-append blocks from display tools that were not referenced.
+    def _normalized_lines(text: str) -> list[str]:
+        return [
+            re.sub(r"\s+", " ", normalize_digits(line)).strip().lower()
+            for line in text.splitlines()
+            if line.strip()
+        ]
+
+    def _already_present(block_text: str) -> bool:
+        """True when the model already wrote most of this block itself."""
+
+        block_lines = _normalized_lines(block_text)
+        if not block_lines:
+            return False
+        haystack = " \n".join(_normalized_lines(composed))
+        present = sum(1 for line in block_lines if line in haystack)
+        return present / len(block_lines) >= 0.6
+
+    def _model_already_listed() -> bool:
+        return any(line.strip().startswith("•") for line in composed.splitlines())
+
+    # Auto-append blocks from display tools that were not referenced. Skip a
+    # block the model already wrote out, skip appending when the model already
+    # presented its own list, and append at most one block per reply so tool
+    # details do not bury the answer (E2E D-02/D-06).
     auto_appended: list[str] = []
     for result in tool_results:
         tool_name = result.get("name", "")
@@ -86,14 +111,18 @@ def compose_reply(
         if not block:
             continue
         block_id = block.get("block_id")
-        if block_id and block_id not in used_block_ids:
-            appended_text = block.get("block_text", "")
-            if appended_text:
-                composed = (composed + "\n\n" + appended_text).strip()
-                auto_appended.append(block_id)
-                logger.warning(
-                    "auto-appended block %r from tool %r", block_id, tool_name
-                )
+        if not block_id or block_id in used_block_ids:
+            continue
+        appended_text = block.get("block_text", "")
+        if not appended_text:
+            continue
+        if auto_appended or _already_present(appended_text) or _model_already_listed():
+            continue
+        composed = (composed + "\n\n" + appended_text).strip()
+        auto_appended.append(block_id)
+        logger.warning(
+            "auto-appended block %r from tool %r", block_id, tool_name
+        )
 
     return ComposedReply(
         text=composed,

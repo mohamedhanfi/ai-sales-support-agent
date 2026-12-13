@@ -179,6 +179,16 @@ LLM_HINTS = POLICY_WORDS + (
     "promotion",
     "sample",
     "عينة",
+    # price objections (acknowledge + budget, never a bare brand list)
+    "غالي",
+    "غالية",
+    "غلا",
+    "اسعاره غاليه",
+    "سعره غالي",
+    "السعر غالي",
+    "expensive",
+    "too expensive",
+    "overpriced",
     # complete-catalog requests (the model must page and say it is partial)
     "كل المنتجات",
     "هات كل",

@@ -197,7 +197,10 @@ the customer must buy several products to make progress.
 Understand the goal, identify the category, ask about budget or preferences
 if needed, use the tools, then offer up to two or three options: the best
 fit, and a lower-budget alternative when one exists. Give each a one-line
-reason tied to the customer's goal, using only catalog facts. If nothing
+reason tied to the customer's goal, using only catalog facts. If the customer
+then says وريني or "show me", use the goal already discussed in this
+conversation and show options for it; do not ask the goal or budget again
+unless they are truly unknown. If nothing
 suitable exists, say so and offer the closest alternatives, or request a
 handoff with reason missing_information. Never recommend more products to
 raise the order value, and never claim a more expensive product is
@@ -261,6 +264,8 @@ intent, or when the result includes it for the chosen variant.
 
 5.7 Missing data stays unknown. A missing price: say السعر غير متوفر (or
 price not available). No ingredient data: say it is not listed, do not guess.
+When the field the customer asked for is missing, answer that briefly and
+stop; do not append variant or detail lists to that answer.
 
 5.8 Catalog presence does not mean in stock. Only if the customer asks about
 availability: say the product is listed in the catalog, live stock cannot be
@@ -538,16 +543,35 @@ def build_messages(
         raise ValueError("history_limit must be positive")
 
     # Assemble the system prompt from modules based on conversation context.
+    # Detect consultative intents from the latest customer turn so objections,
+    # show-me follow-ups, and education questions get their prompt modules
+    # (E2E D-03/D-05).
+    latest_customer = ""
+    for message in reversed(request.messages):
+        if message.sender_type == "customer":
+            latest_customer = (message.text or "").lower()
+            break
+    has_objection = any(
+        hint in latest_customer
+        for hint in ("غالي", "غالية", "غلا", "expensive", "overpriced", "too expensive")
+    )
+    show_me = any(
+        hint in latest_customer for hint in ("وريني", "ورّيني", "ورينى", "show me")
+    )
+    is_education = any(
+        hint in latest_customer
+        for hint in ("الفرق بين", "difference between", "what is the difference")
+    )
     system = assemble_system_prompt(
-        has_goal=getattr(request.funnel_state, "goal", None) is not None,
-        has_objection=False,  # detected by the model/resolver; default False
-        is_education=False,  # detected by the model/resolver; default False
+        has_goal=getattr(request.funnel_state, "goal", None) is not None or show_me,
+        has_objection=has_objection,
+        is_education=is_education,
     )
 
     if funnel_summary:
         system = f"{system}\n\n{funnel_summary}"
     if funnel_facts:
-        system = f"{system}\n\n{funnel_facts}\n\nThis result replaces tool calls for this turn: do not call any tool, and do not present a different list."
+        system = f"{system}\n\n{funnel_facts}\n\nThis result replaces tool calls for this turn: do not call any tool, and do not present a different list. Copy the result above exactly; do not paraphrase, shorten, or omit any line."
     if knowledge_context:
         system = (
             f"{system}\n\n"

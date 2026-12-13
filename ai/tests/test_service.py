@@ -480,6 +480,29 @@ def test_empty_model_reply_on_funnel_turn_relays_facts(session: Session) -> None
     assert result.stage == second.stage
 
 
+def test_empty_handoff_text_gets_short_acknowledgement(session: Session) -> None:
+    # E2E D-07: a model handoff with empty text still acknowledges the customer.
+    request = GenerateReplyRequest(
+        messages=[Message(sender_type="customer", text="محتاج مساعدة في الطلب")],
+        funnel_state=FunnelState(),
+        channel="website",
+    )
+    runner = ScriptedRunner([AgentRun(text="", handoff_reason="complaint")])
+
+    result = generate_reply(
+        request,
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.action == "handoff"
+    assert result.handoff_reason == "complaint"
+    assert result.text.strip()
+    assert "موظف" in result.text
+    assert "استرجاع" not in result.text
+
+
 def test_knowledge_context_is_passed_to_prompt(session: Session, monkeypatch) -> None:
     captured: list[dict] = []
 

@@ -157,5 +157,18 @@ def test_knowledge_files_import(imported: Engine) -> None:
     with Session(imported) as session:
         assert session.scalar(
             select(func.count()).select_from(StorePolicy)
-        ) == 2
-        assert session.scalar(select(func.count()).select_from(Faq)) == 14
+        ) == 3
+        assert session.scalar(select(func.count()).select_from(Faq)) == 24
+
+
+def test_general_policy_holds_customer_care_contacts(imported: Engine) -> None:
+    """The dataset keeps the customer-care contact text as store knowledge."""
+
+    with Session(imported) as session:
+        general = session.scalars(
+            select(StorePolicy).where(StorePolicy.policy_type == "general")
+        ).all()
+        assert len(general) == 1
+        content = general[0].content
+        assert "01124994693" in content
+        assert "01010830694" in content

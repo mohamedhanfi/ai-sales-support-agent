@@ -77,6 +77,27 @@ def _reply_language(request: GenerateReplyRequest, decision_language: Language) 
     return decision_language
 
 
+def _handoff_acknowledgement(reason: str | None, language: Language) -> str:
+    """Short, safe customer-facing text when a model handoff has empty text."""
+
+    arabic = {
+        "complaint": "آسف إن المنتج وصلك تالف. حوّلت محادثتك لموظف يتابع معاك.",
+        "health_referral": "دي معلومة صحية محتاجة رأي مختص. حوّلت محادثتك لموظف يتابع معاك.",
+        "customer_request": "تمام، حوّلت محادثتك لموظف يتابع معاك.",
+        "needs_authority": "أقدر أساعدك في المنتجات، لكن طلبك محتاج موظف. حوّلت محادثتك لموظف.",
+        "missing_information": "معلومات ناقصة لمتابعة طلبك، حوّلت محادثتك لموظف.",
+    }
+    english = {
+        "complaint": "Sorry your product arrived damaged. I've passed your chat to a team member to follow up.",
+        "health_referral": "This needs a specialist's advice. I've passed your chat to a team member to follow up.",
+        "customer_request": "Sure, I've passed your chat to a team member to follow up.",
+        "needs_authority": "I can help with products, but your request needs a team member. I've passed your chat on.",
+        "missing_information": "I need a bit more information to follow up, so I've passed your chat to a team member.",
+    }
+    table = arabic if language == "ar" else english
+    return table.get(reason or "", "حوّلت محادثتك لموظف يتابع معاك." if language == "ar" else "I've passed your chat to a team member to follow up.")
+
+
 def _result_for_handoff(
     language: Language,
     reason: str,
@@ -307,6 +328,8 @@ def generate_reply(
     if run.handoff_reason:
         if turn is None:
             language = detect_language(text) if text else language
+        if not text.strip():
+            text = _handoff_acknowledgement(run.handoff_reason, language)
         return GenerateReplyResult(
             action="handoff",
             text=text,
@@ -534,6 +557,8 @@ def _run_agent_led(
     text = sanitize_markdown(composed.text)
 
     if run.handoff_reason:
+        if not text.strip():
+            text = _handoff_acknowledgement(run.handoff_reason, language)
         return GenerateReplyResult(
             action="handoff",
             text=text,

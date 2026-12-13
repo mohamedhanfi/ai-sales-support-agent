@@ -270,6 +270,11 @@ def test_policy_question_leaves_room_for_the_llm(catalog: Session) -> None:
     assert resolve(catalog, "الشحن بكام؟", FunnelState(), "ar") is None
 
 
+def test_price_objection_leaves_room_for_the_llm(catalog: Session) -> None:
+    # E2E D-03: a price objection must not be swallowed into a brand list.
+    assert resolve(catalog, "الواي غالي", FunnelState(), "ar") is None
+
+
 def test_unknown_at_discovery_leaves_room_for_the_llm(catalog: Session) -> None:
     assert resolve(catalog, "مش عارف", FunnelState(), "ar") is None
 

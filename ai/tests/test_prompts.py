@@ -66,3 +66,26 @@ def test_history_limit_must_be_positive() -> None:
     )
     with pytest.raises(ValueError):
         build_messages(request, history_limit=0)
+
+
+def _system_text(text: str) -> str:
+    request = GenerateReplyRequest(
+        messages=[Message(sender_type="customer", text=text)],
+        channel="website",
+    )
+    messages = build_messages(request, history_limit=5)
+    return str(messages[0]["content"])
+
+
+def test_price_objection_includes_consult_module() -> None:
+    # E2E D-03: objections must reach the consultative-objection guidance.
+    assert "Price: acknowledge it" in _system_text("الواي غالي")
+
+
+def test_show_me_follow_up_includes_consult_module() -> None:
+    # E2E D-05: "وريني" after a goal discussion uses the stored goal.
+    assert "use the goal already discussed" in _system_text("اه وريني")
+
+
+def test_education_question_includes_knowledge_module() -> None:
+    assert "# KNOWLEDGE CONTEXT" in _system_text("إيه الفرق بين الواي والإيزوليت؟")
