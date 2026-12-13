@@ -17,6 +17,69 @@ type ChatEntry = {
   text: string;
 };
 
+type Lang = "ar" | "en";
+
+const COPY = {
+  ar: {
+    title: "محادثة المتجر",
+    subtitle: "اسألنا عن أي منتج، وهنرد عليك فورًا.",
+    newChat: "محادثة جديدة",
+    langToggle: "EN",
+    humanHandling: "موظف بيتابع المحادثة معاك.",
+    needsAttention: "تم تحويل المحادثة لموظف — هيرد عليك في أقرب وقت.",
+    welcome: "أهلًا بيك 👋",
+    welcomeHint: "قولي بتدور على إيه، وأنا أرشحلك الأنسب.",
+    chips: ["عايز أضخم", "عايز أخس", "عايز واي بروتين", "عايز كرياتين", "إيه سياسة الشحن؟"],
+    orderCta: "عندي استفسار عن طلب",
+    orderPlaceholder: "اكتب رقم الطلب",
+    orderSend: "إرسال",
+    assistantLabel: "مساعد المتجر",
+    staffLabel: "موظف",
+    typing: "بيكتب…",
+    sending: "جارٍ الإرسال…",
+    retry: "إعادة المحاولة",
+    placeholder: "اكتب رسالتك",
+    send: "إرسال",
+  },
+  en: {
+    title: "Store chat",
+    subtitle: "Ask us about any product and we'll reply right away.",
+    newChat: "New chat",
+    langToggle: "عربي",
+    humanHandling: "A team member is following up with you.",
+    needsAttention: "Your chat was transferred to a team member — they'll reply as soon as possible.",
+    welcome: "Welcome 👋",
+    welcomeHint: "Tell me what you're looking for and I'll suggest the best fit.",
+    chips: ["I want to bulk up", "I want to lose fat", "Whey protein", "Creatine", "Shipping policy?"],
+    orderCta: "I have an order question",
+    orderPlaceholder: "Enter your order number",
+    orderSend: "Send",
+    assistantLabel: "Store assistant",
+    staffLabel: "Staff",
+    typing: "typing…",
+    sending: "Sending…",
+    retry: "Retry",
+    placeholder: "Type your message",
+    send: "Send",
+  },
+} as const;
+
+/** Context-aware follow-up chips after an AI reply (sent as customer text). */
+function followUpSuggestions(text: string, lang: Lang): string[] {
+  if (lang === "en") {
+    if (/https?:\/\//.test(text)) return ["What's the price?", "Thanks"];
+    if (/brand|products|sizes|pick|choose/i.test(text)) {
+      return ["More", "What's the price?"];
+    }
+    return ["Thanks", "Tell me more"];
+  }
+  if (/https?:\/\//.test(text)) return ["عايز أعرف السعر", "تمام، شكراً"];
+  if (/براند|منتجات|مقاسات|اختار|اختر/.test(text)) {
+    return ["المزيد", "عايز أعرف السعر"];
+  }
+  return ["تمام، شكراً", "عايز أعرف أكتر"];
+}
+
 // The token survives refreshes so a returning customer keeps the same
 // conversation. It is removed when the server rejects it.
 const STORAGE_KEY = "ai_sales_widget_session_token";
@@ -75,6 +138,10 @@ function mergeEntries(previous: ChatEntry[], incoming: ChatMessage[]): ChatEntry
 }
 
 export function WidgetChat() {
+  const [lang, setLang] = useState<Lang>("ar");
+  const [showOrderForm, setShowOrderForm] = useState(false);
+  const [orderNumber, setOrderNumber] = useState("");
+  const copy = COPY[lang];
   const [messages, setMessages] = useState<ChatEntry[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -250,36 +317,69 @@ export function WidgetChat() {
     messages.length > 0 &&
     messages[messages.length - 1].from === "customer";
 
+  const lastMessage = messages[messages.length - 1];
+  const followUps =
+    !busy &&
+    !pendingText &&
+    status === "AI_HANDLING" &&
+    lastMessage?.from === "ai"
+      ? followUpSuggestions(lastMessage.text, lang)
+      : [];
+
+  const submitOrderQuestion = () => {
+    const number = orderNumber.trim();
+    if (!number || busy) return;
+    const text =
+      lang === "en"
+        ? `I need help with my order #${number}`
+        : `عايز أستفسر عن طلبي رقم ${number}`;
+    setShowOrderForm(false);
+    setOrderNumber("");
+    void send(text);
+  };
+
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-3 py-4">
+    <main
+      dir={lang === "ar" ? "rtl" : "ltr"}
+      lang={lang}
+      className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-3 py-4"
+    >
       <header className="flex items-start justify-between gap-3 border-b border-line pb-3">
         <div>
-          <h1 className="text-base font-semibold">محادثة المتجر</h1>
-          <p className="mt-1 text-xs text-muted">
-            اسألنا عن أي منتج، وهنرد عليك فورًا.
-          </p>
+          <h1 className="text-base font-semibold">{copy.title}</h1>
+          <p className="mt-1 text-xs text-muted">{copy.subtitle}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            // A shared browser must not continue the previous visitor's
-            // conversation. Clearing the stored token starts a fresh session.
-            clearStoredToken();
-            setToken(null);
-            setError(null);
-            void startSession();
-          }}
-          className="shrink-0 rounded-full border border-line px-3 py-1.5 text-[11px] text-muted hover:text-fg"
-        >
-          محادثة جديدة
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setLang((current) => (current === "ar" ? "en" : "ar"))}
+            aria-label={lang === "ar" ? "Switch to English" : "التبديل للعربية"}
+            className="rounded-full border border-line px-3 py-1.5 text-[11px] text-muted hover:text-fg"
+          >
+            {copy.langToggle}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              // A shared browser must not continue the previous visitor's
+              // conversation. Clearing the stored token starts a fresh session.
+              clearStoredToken();
+              setToken(null);
+              setError(null);
+              void startSession();
+            }}
+            className="rounded-full border border-line px-3 py-1.5 text-[11px] text-muted hover:text-fg"
+          >
+            {copy.newChat}
+          </button>
+        </div>
       </header>
 
       {status === "NEEDS_ATTENTION" || status === "HUMAN_HANDLING" ? (
         <p className="mt-2 rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent">
           {status === "HUMAN_HANDLING"
-            ? "موظف بيتابع المحادثة معاك."
-            : "تم تحويل المحادثة لموظف — هيرد عليك في أقرب وقت."}
+            ? copy.humanHandling
+            : copy.needsAttention}
         </p>
       ) : null}
 
@@ -290,12 +390,10 @@ export function WidgetChat() {
         {messages.length === 0 && !pendingText && !failedText ? (
           <div className="grid h-full min-h-56 place-items-center px-4 text-center">
             <div>
-              <p className="text-sm font-medium">أهلًا بيك 👋</p>
-              <p className="mt-1 text-xs text-muted">
-                قولي بتدور على إيه، وأنا أرشحلك الأنسب.
-              </p>
+              <p className="text-sm font-medium">{copy.welcome}</p>
+              <p className="mt-1 text-xs text-muted">{copy.welcomeHint}</p>
               <div className="mt-3 flex flex-wrap justify-center gap-1.5">
-                {["عايز أضخم", "عايز أخس", "عايز واي بروتين", "عايز كرياتين", "إيه سياسة الشحن؟"].map((chip) => (
+                {copy.chips.map((chip) => (
                   <button
                     key={chip}
                     type="button"
@@ -307,6 +405,42 @@ export function WidgetChat() {
                   </button>
                 ))}
               </div>
+              {showOrderForm ? (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    submitOrderQuestion();
+                  }}
+                  className="mx-auto mt-3 flex max-w-xs items-center gap-1.5"
+                >
+                  <input
+                    value={orderNumber}
+                    onChange={(event) => setOrderNumber(event.target.value)}
+                    placeholder={copy.orderPlaceholder}
+                    aria-label={copy.orderPlaceholder}
+                    inputMode="numeric"
+                    dir="ltr"
+                    disabled={!token || busy}
+                    className="min-w-0 flex-1 rounded-full border border-line bg-bg px-3 py-1.5 text-center text-[12px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!token || busy || !orderNumber.trim()}
+                    className="rounded-full bg-accent px-3 py-1.5 text-[12px] text-accent-ink disabled:opacity-50"
+                  >
+                    {copy.orderSend}
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowOrderForm(true)}
+                  disabled={!token || busy}
+                  className="mt-3 rounded-full border border-dashed border-line px-3 py-1.5 text-[12px] text-muted transition-colors hover:bg-soft disabled:opacity-50"
+                >
+                  {copy.orderCta}
+                </button>
+              )}
             </div>
           </div>
         ) : null}
@@ -333,24 +467,39 @@ export function WidgetChat() {
               }
             >
               {m.from === "staff" ? (
-                <p className="mb-0.5 text-[10px] font-semibold text-accent">موظف</p>
+                <p className="mb-0.5 text-[10px] font-semibold text-accent">{copy.staffLabel}</p>
               ) : null}
               {m.from === "ai" ? (
-                <p className="mb-0.5 text-[10px] font-semibold text-accent">مساعد المتجر</p>
+                <p className="mb-0.5 text-[10px] font-semibold text-accent">{copy.assistantLabel}</p>
               ) : null}
               {m.from === "ai" ? <MessageText text={m.text} /> : m.text}
             </div>
           </div>
         ))}
+        {followUps.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {followUps.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => void send(chip)}
+                disabled={!token || busy}
+                className="rounded-full border border-line bg-bg px-3 py-1.5 text-[12px] text-ink transition-colors hover:bg-soft disabled:opacity-50"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {awaitingReply ? (
           <div className="flex justify-end" aria-live="polite">
             <div className="rounded-xl bg-ai-bg px-3 py-2 text-sm">
-              <p className="mb-1 text-[10px] font-semibold text-accent">مساعد المتجر</p>
+              <p className="mb-1 text-[10px] font-semibold text-accent">{copy.assistantLabel}</p>
               <span className="inline-flex items-center gap-1 text-muted">
                 <span className="size-1.5 animate-bounce rounded-full bg-muted" />
                 <span className="size-1.5 animate-bounce rounded-full bg-muted [animation-delay:120ms]" />
                 <span className="size-1.5 animate-bounce rounded-full bg-muted [animation-delay:240ms]" />
-                <span className="ms-1 text-[11px]">بيكتب…</span>
+                <span className="ms-1 text-[11px]">{copy.typing}</span>
               </span>
             </div>
           </div>
@@ -360,7 +509,7 @@ export function WidgetChat() {
             <div className="max-w-[85%] rounded-xl border border-dashed border-line bg-bg px-3 py-2 text-sm opacity-70">
               {pendingText}
               <span className="mt-1 block text-[10px] text-muted">
-                جارٍ الإرسال…
+                {copy.sending}
               </span>
             </div>
           </div>
@@ -375,7 +524,7 @@ export function WidgetChat() {
                 disabled={busy}
                 className="mt-1 block text-[11px] font-semibold text-bad underline disabled:opacity-50"
               >
-                إعادة المحاولة
+                {copy.retry}
               </button>
             </div>
           </div>
@@ -401,7 +550,7 @@ export function WidgetChat() {
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="اكتب رسالتك"
+          placeholder={copy.placeholder}
           aria-label="رسالة"
           className="min-w-0 flex-1 rounded-full border border-line bg-surface px-4 py-2.5 text-sm"
           disabled={!token}
@@ -411,7 +560,7 @@ export function WidgetChat() {
           disabled={busy || !draft.trim() || !token}
           className="rounded-full bg-accent px-4 py-2.5 text-sm text-accent-ink disabled:opacity-50"
         >
-          إرسال
+          {copy.send}
         </button>
       </form>
     </main>
