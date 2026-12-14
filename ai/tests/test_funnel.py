@@ -560,6 +560,9 @@ def test_select_option_by_number_ordinal_and_label() -> None:
 
     assert select_option("2", options) == options[1]
     assert select_option("التاني", options) == options[1]
+    assert select_option("the second one", options) == options[1]
+    assert select_option("el awel", options) == options[0]
+    assert select_option("I want the second one please", options) == options[1]
     assert select_option("Beta", options) == options[1]
     assert select_option("bet", options) == options[1]
     assert select_option("Gamma", options) is None
@@ -634,4 +637,11 @@ def test_recommendation_request_with_known_goal_stays_in_funnel(
 
     result = turn(catalog, "اقترح انت عليا", goal_state)
 
+    assert result.state.stage == "category"
+
+
+def test_thanks_closes_instead_of_rerendering(catalog: Session) -> None:
+    result = turn(catalog, "تمام شكراً", category_state(catalog))
+
+    assert "العفو" in result.reply
     assert result.state.stage == "category"

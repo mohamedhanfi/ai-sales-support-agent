@@ -30,6 +30,12 @@ def test_health_question_in_english() -> None:
     assert decision.language == "en"
 
 
+def test_health_question_in_arabizi() -> None:
+    decision = route("ana bakhod dawa daght, ynfa3 akhod preworkout?")
+    assert decision.action == "handoff"
+    assert decision.handoff_reason == "health_referral"
+
+
 def test_unsupported_message_gets_fallback_and_handoff() -> None:
     decision = route(None, message_type="unsupported")
     assert decision.action == "handoff"

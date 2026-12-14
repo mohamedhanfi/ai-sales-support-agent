@@ -456,6 +456,12 @@ def details_reply(
     return "\n".join(lines)
 
 
+def closing_reply(language: Language) -> str:
+    if language == "en":
+        return "You're welcome — I'm here if you need anything else."
+    return "العفو، في أي وقت محتاج مساعدة تانية أنا هنا."
+
+
 def not_found(language: Language, kind: str) -> str:
     labels = {
         "ar": {
@@ -494,6 +500,7 @@ __all__ = [
     "PRICE_MISSING",
     "brand_list",
     "budget_question",
+    "closing_reply",
     "detail_values",
     "details_reply",
     "discover_question",

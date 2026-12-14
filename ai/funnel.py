@@ -25,6 +25,7 @@ from ai.render import (
     PRODUCT_PAGE_SIZE,
     brand_list,
     budget_product_list,
+    closing_reply,
     details_reply,
     discover_question,
     greeting_reply,
@@ -348,16 +349,22 @@ def _ordinal_index(text: str) -> int | None:
         "أول": 1,
         "الاول": 1,
         "الأول": 1,
+        "awel": 1,
+        "awal": 1,
+        "اولاني": 1,
         "first": 1,
         "تاني": 2,
         "التاني": 2,
         "ثاني": 2,
         "الثاني": 2,
+        "tany": 2,
+        "tani": 2,
         "second": 2,
         "تالت": 3,
         "التالت": 3,
         "ثالث": 3,
         "الثالث": 3,
+        "talet": 3,
         "third": 3,
         "رابع": 4,
         "الرابع": 4,
@@ -369,6 +376,13 @@ def _ordinal_index(text: str) -> int | None:
     normalized = normalize(normalize_digits(text))
     if normalized in words:
         return words[normalized]
+    # Natural pick phrasings ("the second one", "el awel", "I want the
+    # second one please"): exactly one ordinal token in a short reply.
+    tokens = normalized.split()
+    if 0 < len(tokens) <= 6:
+        hits = [words[token] for token in tokens if token in words]
+        if len(hits) == 1:
+            return hits[0]
     match = re.search(r"\b(\d{1,2})\b", normalized)
     if match:
         return int(match.group(1))
@@ -449,6 +463,23 @@ def _needs_llm_benefit(text: str) -> bool:
 def _is_generic_followup(text: str) -> bool:
     normalized = normalize(text).strip(" .!؟?،,")
     return any(normalize(phrase) == normalized for phrase in GENERIC_FOLLOWUP)
+
+
+THANKS_PHRASES = (
+    "شكرا",
+    "شكراً",
+    "تمام شكرا",
+    "تمام، شكرا",
+    "مشكور",
+    "thanks",
+    "thank you",
+    "thx",
+)
+
+
+def _is_thanks(text: str) -> bool:
+    normalized = normalize(text).strip(" .!؟?،,")
+    return any(normalize(phrase) == normalized for phrase in THANKS_PHRASES)
 
 
 def _is_link_request(text: str) -> bool:
@@ -1389,6 +1420,13 @@ def resolve(
     # instead of handing the model an intent-free turn it can only roam on.
     if _is_generic_followup(text):
         return handlers.get(active.stage, _discover)(session, active, "", language)
+    if _is_thanks(text):
+        return FunnelTurn(
+            reply=closing_reply(language),
+            state=active,
+            stage=active.stage,
+            language=language,
+        )
     # Benefit/usage questions mid-funnel re-render the current stage (the
     # deterministic handler keeps ownership and the state keeps advancing);
     # only the discover stage defers them to the LLM below.

@@ -592,6 +592,34 @@ def generate_reply(
             language = detect_language(text) if text else language
             continue
 
+        if turn is None and session is not None:
+            # A deferred turn whose ungrounded price could not be repaired
+            # lands on the deterministic stage menu (code-rendered facts)
+            # instead of a silent handoff; the block stays recorded. Only
+            # when the menu actually lists options to offer.
+            fallback_turn = resolve(session, "", state, language)
+            if (
+                fallback_turn is not None
+                and fallback_turn.reply.strip()
+                and fallback_turn.state.last_options
+            ):
+                return GenerateReplyResult(
+                    action="reply",
+                    text=sanitize_markdown(fallback_turn.reply),
+                    language=fallback_turn.language,
+                    blocked_reason=guard.blocked_reason,
+                    tool_calls=run.tool_calls,
+                    model=run.model,
+                    latency_ms=run.latency_ms,
+                    prompt_tokens=run.prompt_tokens,
+                    completion_tokens=run.completion_tokens,
+                    stage=fallback_turn.stage,
+                    llm_called=True,
+                    fallback_used=run.fallback_used,
+                    primary_error=run.primary_error,
+                    funnel_state=fallback_turn.state,
+                )
+
         return _result_for_blocked(
             language,
             next_state,

@@ -757,3 +757,35 @@ def test_deferred_turn_persists_stated_budget(session: Session) -> None:
 
     assert result.action == "reply"
     assert result.funnel_state.budget_max == 2000
+
+
+def test_price_blocked_deferred_turn_falls_back_to_menu(session: Session) -> None:
+    # The model quotes an ungrounded price twice (initial + repair); the
+    # customer lands on the deterministic stage menu, not a silent handoff.
+    _seed_whey(session)
+    runner = ScriptedRunner(
+        [
+            AgentRun(text="سعره 999 جنيه"),
+            AgentRun(text="سعره 999 جنيه"),
+        ]
+    )
+    request = GenerateReplyRequest(
+        messages=[
+            Message(sender_type="customer", text="ايه فوايد الواي بروتين؟"),
+        ],
+        funnel_state=FunnelState(),
+        channel="website",
+    )
+
+    result = generate_reply(
+        request,
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.action == "reply"
+    assert result.blocked_reason == "price_not_grounded"
+    assert "اختار قسم" in result.text
+    assert "999" not in result.text
+    assert runner.calls == 2

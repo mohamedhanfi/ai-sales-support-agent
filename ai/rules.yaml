@@ -151,6 +151,12 @@ health_sensitive:
   - "minor"
   - "child"
   - "children"
+  - "dawa"
+  - "daght"
+  - "sokkar"
+  - "hasasia"
+  - "a3rad"
+  - "hamel"
 
 replies:
   unsupported:
