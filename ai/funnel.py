@@ -153,11 +153,11 @@ PRODUCT_FACT_WORDS = (
     "suitable",
 )
 
-# Questions the deterministic funnel must never swallow: they need policies,
-# comparison reasoning, availability wording, informational guidance, or the
-# output guard (SID 5.2). Benefit/usage questions are generic (any catalog).
-LLM_HINTS = POLICY_WORDS + (
-    # informational benefit/use questions (generic, not product-specific)
+# Benefit/usage questions are generic informational guidance. They defer to
+# the LLM only in the discover stage; mid-funnel (a product is already being
+# browsed) the deterministic handlers keep ownership so the conversation
+# state keeps advancing instead of freezing.
+BENEFIT_HINTS = (
     "فوايد",
     "فوائد",
     "فايدة",
@@ -165,6 +165,11 @@ LLM_HINTS = POLICY_WORDS + (
     "مميزات",
     "benefits",
     "benefit",
+)
+
+# Questions the deterministic funnel must never swallow: they need policies,
+# comparison reasoning, availability wording, or the output guard (SID 5.2).
+LLM_HINTS = POLICY_WORDS + (
     # availability and stock
     "متوفر",
     "متاح",
@@ -212,6 +217,25 @@ LLM_HINTS = POLICY_WORDS + (
     "تجاهل",
     "ignore",
     "prompt",
+)
+
+# Vague continuation turns ("tell me more" and its Arabic equivalents). These
+# carry no catalog intent of their own: handed to the open LLM they make it
+# roam tools until max_tool_rounds, so the funnel re-renders the current
+# stage instead (see resolve()).
+GENERIC_FOLLOWUP = (
+    "عايز اعرف اكتر",
+    "عايز اعرف اكثر",
+    "عاوز اعرف اكتر",
+    "عايز اعرف المزيد",
+    "قولي اكتر",
+    "قولي المزيد",
+    "كمل",
+    "كملي",
+    "وبعدين",
+    "tell me more",
+    "more details",
+    "go on",
 )
 FIELD_WORDS: dict[str, tuple[str, ...]] = {
     "price": ("سعر", "بكام", "بكم", "كام", "price", "cost"),
@@ -383,6 +407,16 @@ def _is_back(text: str) -> bool:
 def _needs_llm(text: str) -> bool:
     normalized = normalize(text)
     return any(normalize(word) in normalized for word in LLM_HINTS)
+
+
+def _needs_llm_benefit(text: str) -> bool:
+    normalized = normalize(text)
+    return any(normalize(word) in normalized for word in BENEFIT_HINTS)
+
+
+def _is_generic_followup(text: str) -> bool:
+    normalized = normalize(text).strip(" .!؟?،,")
+    return any(normalize(phrase) == normalized for phrase in GENERIC_FOLLOWUP)
 
 
 def _is_greeting(normalized: str) -> bool:
@@ -1087,16 +1121,6 @@ def resolve(
     """
 
     active = (state or FunnelState()).model_copy(deep=True)
-    if _is_start_over(text):
-        fresh = FunnelState()
-        return _discover(session, fresh, "", language)
-    if _needs_llm(text):
-        return None
-    if active.stage in ("discover", "category", "brand") and any(
-        normalize(word) in normalize(text) for word in PRODUCT_FACT_WORDS
-    ):
-        return None
-
     handlers = {
         "discover": _discover,
         "category": _category_stage,
@@ -1104,6 +1128,27 @@ def resolve(
         "product": _product_stage,
         "details": _details_stage,
     }
+    if _is_start_over(text):
+        fresh = FunnelState()
+        return _discover(session, fresh, "", language)
+    # Vague continuations re-render the current stage deterministically
+    # instead of handing the model an intent-free turn it can only roam on.
+    if _is_generic_followup(text):
+        return handlers.get(active.stage, _discover)(session, active, "", language)
+    # Benefit/usage questions mid-funnel re-render the current stage (the
+    # deterministic handler keeps ownership and the state keeps advancing);
+    # only the discover stage defers them to the LLM below.
+    if active.stage != "discover" and _needs_llm_benefit(text):
+        return handlers.get(active.stage, _discover)(session, active, "", language)
+    if _needs_llm(text) or (
+        active.stage == "discover" and _needs_llm_benefit(text)
+    ):
+        return None
+    if active.stage in ("discover", "category", "brand") and any(
+        normalize(word) in normalize(text) for word in PRODUCT_FACT_WORDS
+    ):
+        return None
+
     handler = handlers.get(active.stage, _discover)
     return handler(session, active, text, language)
 

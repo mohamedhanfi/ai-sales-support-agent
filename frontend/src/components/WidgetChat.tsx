@@ -67,17 +67,17 @@ const COPY = {
 /** Context-aware follow-up chips after an AI reply (sent as customer text). */
 function followUpSuggestions(text: string, lang: Lang): string[] {
   if (lang === "en") {
-    if (/https?:\/\//.test(text)) return ["What's the price?", "Thanks"];
+    if (/https?:\/\//.test(text)) return ["What's the price?", "Tell me more"];
     if (/brand|products|sizes|pick|choose/i.test(text)) {
       return ["More", "What's the price?"];
     }
-    return ["Thanks", "Tell me more"];
+    return ["Tell me more"];
   }
-  if (/https?:\/\//.test(text)) return ["عايز أعرف السعر", "تمام، شكراً"];
+  if (/https?:\/\//.test(text)) return ["عايز أعرف السعر", "عايز أعرف أكتر"];
   if (/براند|منتجات|مقاسات|اختار|اختر/.test(text)) {
     return ["المزيد", "عايز أعرف السعر"];
   }
-  return ["تمام، شكراً", "عايز أعرف أكتر"];
+  return ["عايز أعرف أكتر"];
 }
 
 // The token survives refreshes so a returning customer keeps the same

@@ -20,12 +20,14 @@ SEARCH_DIR = Path(__file__).resolve().parent
 
 
 # Common Arabic proclitics/articles that may attach directly before a word.
-# Allows ?? and common compounds (???/??/???/???/???/????/???/????) at a word
-# boundary. Bare single-letter proclitics (?/?/?/?/?/?) are intentionally NOT
-# allowed: they are ambiguous with root letters and create infix false-positives
-# (e.g. "???" inside "?????", or "???" inside "????"). The Arabic-letter
-# boundary check is the real guard. Generic morphology, not catalog-specific.
-_AR_PREFIX = r"(?:\u0648\u0628\u0627\u0644|\u0648\u0644\u0644|\u0648\u0641\u0627\u0644|\u0628\u0627\u0644|\u0644\u0644|\u0643\u0627\u0644|\u0641\u0627\u0644|\u0648\u0627\u0644|\u0627\u0644)?"
+# Allows compounds (wa+bi+al, bi+al, li+al, ...) and bare single-letter
+# proclitics (wa/bi/li/ka/fa) at a word boundary, because Egyptian customers
+# routinely write them attached (e.g. "wa-protein", "bi-creatine" in Arabic).
+# The Arabic-letter boundaries on both sides remain the real guard against
+# infix false positives: a short alias inside a larger unrelated word still
+# fails because the following letter is Arabic. Generic morphology, not
+# catalog-specific.
+_AR_PREFIX = r"(?:\u0648\u0628\u0627\u0644|\u0648\u0644\u0644|\u0648\u0641\u0627\u0644|\u0628\u0627\u0644|\u0644\u0644|\u0643\u0627\u0644|\u0641\u0627\u0644|\u0648\u0627\u0644|\u0627\u0644|[\u0648\u0628\u0644\u0643\u0641])?"
 
 def contains_term(text: str, term: str) -> bool:
     """Match a normalized term as a word/phrase, never inside another word.

@@ -374,6 +374,8 @@ def test_agent_error_after_retry_sends_nothing(session: Session) -> None:
 
 
 def test_non_retryable_error_is_not_retried(session: Session) -> None:
+    # max_tool_rounds is not retried: the runner is called once and the
+    # customer lands on the deterministic funnel menu instead of a handoff.
     runner = ScriptedRunner(
         [AgentError("max_tool_rounds"), priced_run("سعره 1500 جنيه")]
     )
@@ -385,8 +387,9 @@ def test_non_retryable_error_is_not_retried(session: Session) -> None:
         settings=settings(),
     )
 
-    assert result.action == "handoff"
+    assert result.action == "reply"
     assert result.error_kind == "max_tool_rounds"
+    assert result.text.strip()
     assert runner.calls == 1
 
 
@@ -653,3 +656,88 @@ def test_knowledge_context_is_passed_to_prompt(session: Session, monkeypatch) ->
     system = captured[0]["content"]
     assert "الشحن خلال 3-5 أيام" in system
     assert "حسب المحافظة" in system
+
+
+def _seed_whey(session: Session) -> None:
+    session.add(
+        Product(
+            external_product_key="demolab:whey",
+            name="واي بروتين",
+            brand="DemoLab",
+            brand_key="demolab",
+            category_key="whey_protein",
+            category_ar="منتجات واي بروتين",
+            subtypes=["whey"],
+            is_active=True,
+            name_norm=normalize("واي بروتين"),
+            brand_norm=normalize("DemoLab"),
+            category_norm=normalize("whey protein"),
+            variants=[
+                ProductVariant(
+                    external_variant_key="v1",
+                    size_label="2 kg",
+                    price=Decimal("1500"),
+                    currency="EGP",
+                    flavors=[],
+                )
+            ],
+        )
+    )
+    session.commit()
+
+
+def test_max_tool_rounds_on_funnel_turn_relays_facts(session: Session) -> None:
+    _seed_whey(session)
+    first = resolve(session, "عايز واي بروتين", FunnelState(), "ar")
+    assert first is not None
+    second = resolve(session, "مش مهم", first.state, "ar")
+    assert second is not None and "•" in second.reply
+
+    request = GenerateReplyRequest(
+        messages=[
+            Message(sender_type="customer", text="عايز واي بروتين"),
+            Message(sender_type="ai", text=first.reply),
+            Message(sender_type="customer", text="مش مهم"),
+        ],
+        funnel_state=first.state,
+        channel="website",
+    )
+    runner = ScriptedRunner([AgentError("max_tool_rounds", "max tool rounds")])
+
+    result = generate_reply(
+        request,
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.action == "reply"
+    assert result.error_kind == "max_tool_rounds"
+    assert result.text == sanitize_markdown(second.reply)
+    assert runner.calls == 1
+
+
+def test_max_tool_rounds_on_deferred_turn_falls_back_to_menu(
+    session: Session,
+) -> None:
+    _seed_whey(session)
+    request = GenerateReplyRequest(
+        messages=[
+            Message(sender_type="customer", text="اقترح انت عليا مش مهم الميزانيه"),
+        ],
+        funnel_state=FunnelState(),
+        channel="website",
+    )
+    runner = ScriptedRunner([AgentError("max_tool_rounds", "max tool rounds")])
+
+    result = generate_reply(
+        request,
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.action == "reply"
+    assert result.error_kind == "max_tool_rounds"
+    assert result.text.strip()
+    assert runner.calls == 1

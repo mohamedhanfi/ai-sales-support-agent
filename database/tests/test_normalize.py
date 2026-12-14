@@ -46,6 +46,15 @@ def test_contains_term_arabic_prefix_allowed_but_not_infix() -> None:
     assert contains_term("\u0628\u0627\u0644\u0643\u062a\u0627\u0628", "\u0643\u062a\u0627\u0628")  # ??????? / ????
     assert contains_term("\u0648\u0627\u0644\u0643\u062a\u0627\u0628", "\u0643\u062a\u0627\u0628")  # ??????? / ????
 
+    # Bare single-letter proclitics (wa/bi/li/ka attached) also match when the
+    # following boundary holds; Egyptian customers write these routinely.
+    assert contains_term("\u0648\u0628\u0631\u0648\u062a\u064a\u0646", "\u0628\u0631\u0648\u062a\u064a\u0646")
+    assert contains_term("\u0648\u0643\u0631\u064a\u0627\u062a\u064a\u0646", "\u0643\u0631\u064a\u0627\u062a\u064a\u0646")
+    assert contains_term("\u0628\u0643\u0631\u064a\u0627\u062a\u064a\u0646", "\u0643\u0631\u064a\u0627\u062a\u064a\u0646")
+    assert contains_term("\u0648\u0628\u0631\u0648\u062a\u064a\u0646 \u0648\u0643\u0631\u064a\u0627\u062a\u064a\u0646", "\u0643\u0631\u064a\u0627\u062a\u064a\u0646")
+    # ...but the end boundary still blocks infix matches with a suffix letter.
+    assert not contains_term("\u0628\u0643\u0631\u064a\u0627\u062a\u064a\u0646\u0647", "\u0643\u0631\u064a\u0627\u062a\u064a\u0646")
+
     # Infix inside a larger unrelated word must NOT match (root cause of intent bug).
     assert not contains_term("\u0641\u0648\u0627\u064a\u062f", "\u0648\u0627\u064a")  # ????? contains ???
     assert not contains_term("\u0633\u0648\u0627\u064a", "\u0648\u0627\u064a")  # ???? contains ???

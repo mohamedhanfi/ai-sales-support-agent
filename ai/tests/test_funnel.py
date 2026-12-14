@@ -378,15 +378,19 @@ def test_goal_expression_selects_a_category(catalog: Session) -> None:
 def test_benefits_question_does_not_trigger_category_browse(
     catalog: Session,
 ) -> None:
-    """Informational benefit question must defer to LLM, not browse catalog."""
+    """Benefit questions defer only in discover; mid-funnel they keep browsing."""
 
     # Fresh state: should not pick a category / show brand list.
     assert resolve(catalog, "\u0627\u064a \u0641\u0648\u0627\u064a\u062f \u0627\u0644\u0643\u0631\u064a\u0627\u062a\u064a\u0646", FunnelState(), "ar") is None
 
-    # Stale browsing state: same informational question must still defer to LLM.
+    # Stale browsing state: the funnel re-renders the current brands instead
+    # of freezing the stage and handing the turn to free-roam tool use.
     stale = turn(catalog, "\u0639\u0627\u064a\u0632 \u0648\u0627\u064a \u0628\u0631\u0648\u062a\u064a\u0646").state
     assert stale.category_key == "whey_protein"
-    assert resolve(catalog, "\u0627\u064a \u0641\u0648\u0627\u064a\u062f \u0627\u0644\u0643\u0631\u064a\u0627\u062a\u064a\u0646", stale, "ar") is None
+    result = resolve(catalog, "\u0627\u064a \u0641\u0648\u0627\u064a\u062f \u0627\u0644\u0643\u0631\u064a\u0627\u062a\u064a\u0646", stale, "ar")
+    assert result is not None
+    assert result.stage == "category"
+    assert "البراندات الموجودة" in result.reply
 
 
 def test_real_browse_request_still_routes_to_category(catalog: Session) -> None:
@@ -426,8 +430,12 @@ def test_benefits_question_generic_catalog_does_not_trigger_browse() -> None:
         result = resolve(session, "what are the benefits of this?", FunnelState(), "en")
         assert result is None
 
+        # Mid-funnel the deterministic handler keeps ownership (re-renders
+        # the current brands) instead of deferring to free-roam tool use.
         stale = FunnelState(stage="category", category_key="widgets", last_options=[])
-        assert resolve(session, "what are the benefits of this?", stale, "en") is None
+        rerendered = resolve(session, "what are the benefits of this?", stale, "en")
+        assert rerendered is not None
+        assert "Brands with products in widgets" in rerendered.reply
     finally:
         session.close()
 
@@ -555,3 +563,25 @@ def test_select_option_by_number_ordinal_and_label() -> None:
     assert select_option("Beta", options) == options[1]
     assert select_option("bet", options) == options[1]
     assert select_option("Gamma", options) is None
+
+
+def test_generic_followup_rerenders_current_stage(catalog: Session) -> None:
+    # "Tell me more" chips must land back on the deterministic stage list,
+    # not on an intent-free LLM turn that roams tools.
+    state = brand_products_state(catalog)
+
+    result = turn(catalog, "عايز أعرف أكتر", state)
+
+    assert result.state.stage == "brand"
+    assert "منتجات ماسل ادد" in result.reply
+
+
+def test_benefit_question_defers_only_in_discover(catalog: Session) -> None:
+    # Generic benefit questions defer to the LLM before any browsing, but
+    # mid-funnel they must not freeze the stage and hand over to free-roam.
+    assert resolve(catalog, "ايه فوايد الواي بروتين؟", FunnelState(), "ar") is None
+
+    state = brand_products_state(catalog)
+    result = turn(catalog, "ايه مميزات المنتج ده؟", state)
+
+    assert result.state.stage == "brand"

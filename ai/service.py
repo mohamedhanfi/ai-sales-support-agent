@@ -384,20 +384,21 @@ def generate_reply(
             )
         except AgentError as error:
             last_error = error
-            if (
-                error.kind == "empty_reply"
-                and attempt + 1 >= RETRY_ATTEMPTS
-                and turn is not None
-                and facts
+            if turn is not None and facts and (
+                error.kind == "max_tool_rounds"
+                or (
+                    error.kind == "empty_reply"
+                    and attempt + 1 >= RETRY_ATTEMPTS
+                )
             ):
                 # The funnel already rendered authoritative facts for this turn;
-                # an empty model reply must not become a silent system handoff
-                # when safe code-rendered text exists (E2E D-01).
+                # an empty/roaming model reply must not become a silent system
+                # handoff when safe code-rendered text exists (E2E D-01).
                 return GenerateReplyResult(
                     action="reply",
                     text=facts,
                     language=language,
-                    error_kind="empty_reply",
+                    error_kind=error.kind,
                     tool_calls=run.tool_calls if run is not None else [],
                     model=run.model if run is not None else None,
                     latency_ms=run.latency_ms if run is not None else None,
@@ -408,6 +409,34 @@ def generate_reply(
                     fallback_used=run.fallback_used if run is not None else False,
                     primary_error=run.primary_error if run is not None else None,
                     funnel_state=next_state,
+                )
+            if error.kind == "max_tool_rounds" and turn is None:
+                # The model roamed tools without producing a reply. Land the
+                # customer on the deterministic stage menu instead of a
+                # silent system handoff; retrying only loops the tools again.
+                fallback_turn = (
+                    resolve(session, "", state, language) if session else None
+                )
+                if fallback_turn is not None and fallback_turn.reply.strip():
+                    return GenerateReplyResult(
+                        action="reply",
+                        text=sanitize_markdown(fallback_turn.reply),
+                        language=fallback_turn.language,
+                        error_kind=error.kind,
+                        tool_calls=run.tool_calls if run is not None else [],
+                        model=run.model if run is not None else None,
+                        latency_ms=run.latency_ms if run is not None else None,
+                        stage=fallback_turn.stage,
+                        llm_called=True,
+                        fallback_used=run.fallback_used if run is not None else False,
+                        primary_error=run.primary_error if run is not None else None,
+                        funnel_state=fallback_turn.state,
+                    )
+                return _result_for_failure(
+                    language,
+                    next_state,
+                    stage=stage,
+                    error_kind=error.kind,
                 )
             if not error.retryable or attempt + 1 >= RETRY_ATTEMPTS:
                 return _result_for_failure(
