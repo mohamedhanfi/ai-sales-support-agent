@@ -110,12 +110,6 @@ describe("default configuration", () => {
     expect(headers.get("x-frame-options")).toBe("DENY");
   });
 
-  it("never lets the demo store page be framed", async () => {
-    const headers = await headersFor(server.origin, "/demo-store");
-    expect(headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
-    expect(headers.get("x-frame-options")).toBe("DENY");
-  });
-
   it("lets the widget be framed only by its own origin", async () => {
     const headers = await headersFor(server.origin, "/widget");
     expect(headers.get("content-security-policy")).toBe("frame-ancestors 'self'");

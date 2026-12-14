@@ -79,9 +79,6 @@ export function LoginForm() {
         </form>
 
         <div className="mt-4 flex items-center justify-between text-[12px] text-muted">
-          <Link href="/demo-store" className="hover:underline">
-            المتجر التجريبي
-          </Link>
           <Link href="/widget" className="hover:underline">
             واجهة المحادثة
           </Link>
