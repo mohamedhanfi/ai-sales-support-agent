@@ -15,7 +15,7 @@ Channel = Literal["website", "whatsapp", "telegram"]
 Language = Literal["ar", "en"]
 Action = Literal["reply", "handoff"]
 MessageType = Literal["text", "unsupported"]
-FunnelStage = Literal["discover", "category", "brand", "product", "details"]
+FunnelStage = Literal["discover", "category", "brand", "budget", "product", "details"]
 
 
 class FunnelState(BaseModel):

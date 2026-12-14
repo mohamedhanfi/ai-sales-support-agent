@@ -64,6 +64,22 @@ MORE = ("المزيد", "مزيد", "كمان", "تاني", "more", "next")
 BACK = ("رجوع", "السابق", "back", "previous")
 BUDGET_HINTS = ("ميزاني", "budget", "تحت", "اقل", "أقل", "حدود", "في حدود")
 DETAIL_WORDS = ("تفاصيل", "معلومات", "details", "more info", "اكتر", "أكتر")
+
+# A link request for the product already being browsed ("ابعتلي الرابط").
+LINK_WORDS = ("الرابط", "اللينك", "رابط المنتج", "link", "url")
+
+# Explicit recommendation asks ("اقترح عليّا", "رشّحلي", "suggest...").
+RECOMMEND_WORDS = (
+    "اقترح",
+    "رشح",
+    "رشحلي",
+    "انصحني",
+    "نصحني",
+    "اختارلي",
+    "اخترلي",
+    "suggest",
+    "recommend",
+)
 UNKNOWN = (
     "مش عارف",
     "مش متأكد",
@@ -96,9 +112,24 @@ DISCOVERY_PROMPTS = (
     "بتوفر ايه",
     "بتوفروا ايه",
     "بتعملوا ايه",
+    "بتقدموا ايه",
+    "عندكم منتجات ايه",
+    "فيه ايه عندكم",
+    "ايه اللي عندكم",
+    "ايه المتاح عندكم",
+    "عايز حاجة",
+    "عايز اشوف حاجة",
+    "بدور على حاجة",
+    "بفتش على حاجة",
+    "محتاج حاجة",
+    "عايز اشتري حاجة",
     "what do you have",
     "what do you sell",
     "what products",
+    "show me something",
+    "looking for something",
+    "i need something",
+    "i want to buy something",
 )
 BUDGET_DECLINE = (
     "مش مهم",
@@ -420,6 +451,16 @@ def _is_generic_followup(text: str) -> bool:
     return any(normalize(phrase) == normalized for phrase in GENERIC_FOLLOWUP)
 
 
+def _is_link_request(text: str) -> bool:
+    normalized = normalize(text)
+    return any(normalize(word) in normalized for word in LINK_WORDS)
+
+
+def _is_recommendation_request(text: str) -> bool:
+    normalized = normalize(text)
+    return any(normalize(word) in normalized for word in RECOMMEND_WORDS)
+
+
 def _is_greeting(normalized: str) -> bool:
     """Return whether a normalized turn is only a greeting."""
 
@@ -485,6 +526,56 @@ def _size_unit_follows(normalized: str, number_start: int) -> bool:
     return any(tail.startswith(unit) for unit in SIZE_UNITS)
 
 
+_WORD_MULTIPLIERS = {
+    "واحد": 1,
+    "اتنين": 2,
+    "اثنين": 2,
+    "تلاتة": 3,
+    "ثلاثة": 3,
+    "اربعة": 4,
+    "خمسة": 5,
+    "ستة": 6,
+    "سبعة": 7,
+    "تمانية": 8,
+    "تسعة": 9,
+    "عشرة": 10,
+}
+
+_WORD_STANDALONE = {
+    "الفين": 2000,
+    "الفان": 2000,
+    "خمسمية": 500,
+    "ميتين": 200,
+    "مئتين": 200,
+    "مية": 100,
+    "مليون": 1000000,
+    "مليونين": 2000000,
+}
+
+
+def _word_budget(normalized: str) -> Decimal | None:
+    """Budget written as Arabic number words ("الفين", "تلاتة الاف")."""
+
+    tokens = [tok.strip(".,!?؟") for tok in normalized.split()]
+    for index, token in enumerate(tokens):
+        core = token[1:] if token.startswith("و") and len(token) > 3 else token
+        if core in _WORD_STANDALONE:
+            return Decimal(_WORD_STANDALONE[core])
+        following = tokens[index + 1] if index + 1 < len(tokens) else ""
+        if core in _WORD_MULTIPLIERS:
+            if following in ("الاف", "الف", "الافات"):
+                return Decimal(_WORD_MULTIPLIERS[core] * 1000)
+            if following == "مليون":
+                return Decimal(_WORD_MULTIPLIERS[core] * 1000000)
+        if core == "الف":
+            if following in ("ونص", "وخمسمية"):
+                return Decimal(1500)
+            if following == "وميتين":
+                return Decimal(1200)
+            return Decimal(1000)
+    return None
+
+
 def parse_budget(text: str) -> Decimal | None:
     """Return a budget from free text, or ``None`` when there is no number.
 
@@ -505,6 +596,15 @@ def parse_budget(text: str) -> Decimal | None:
         plain = re.fullmatch(r"(\d{3,7})(?:[.,]\d+)?", digits)
         if plain:
             return Decimal(plain.group(1))
+
+    # Number words ("اقل من الفين") count only with a budget hint or currency
+    # word nearby, so ordinary prose amounts are not mistaken for budgets.
+    if (
+        any(normalize(hint) in normalized for hint in BUDGET_HINTS)
+        or "جنيه" in normalized
+        or "egp" in normalized
+    ):
+        return _word_budget(normalized)
     return None
 
 
@@ -631,7 +731,7 @@ def _discover(
     if any(normalize(word) == normalized for word in UNKNOWN):
         return None
 
-    budget = parse_budget(text) if re.search(r"\d", normalize_digits(text)) else None
+    budget = parse_budget(text)
     category_key, goal = _detect_category(text)
     subtype = _detect_subtype(text)
 
@@ -694,6 +794,22 @@ def _discover(
     # An open "what do you sell" turn (or an empty turn) shows the menu.
     # Any other text the funnel cannot map to a stage action goes to the agent
     # instead of re-printing the same menu (SID 5.2).
+    if _is_recommendation_request(text) and (state.goal or goal):
+        # The customer asked for a suggestion and a goal is already known:
+        # route to that goal's category deterministically instead of letting
+        # the model roam tools on an intent-free deferred turn.
+        goal_key = goal or state.goal
+        goal_obj = next(
+            (g for g in load_categories().goals if g.key == goal_key), None
+        )
+        if goal_obj is not None and goal_obj.categories:
+            state.category_key = category_key or goal_obj.categories[0]
+            state.goal = goal_key
+            state.stage = "category"
+            if budget is not None:
+                state.budget_max = float(budget)
+            return _category_stage(session, state, "", language)
+
     if normalized and not _is_discovery_prompt(normalized):
         return None
 
@@ -791,6 +907,8 @@ def _category_stage(
         or _is_more(text)
         or _is_back(text)
         or _is_budget_decline(text)
+        or _is_recommendation_request(text)
+        or _is_link_request(text)
         or not text.strip()
     ):
         return _render_brands(session, state, brands, category_name, language)
@@ -962,6 +1080,7 @@ def _brand_stage(
         or not text.strip()
         or _is_back(text)
         or _is_budget_decline(text)
+        or _is_link_request(text)
     ):
         return FunnelTurn(
             reply=product_list(
@@ -1149,7 +1268,7 @@ def _product_stage(
         if len(matches) == 1:
             variant_id = matches[0].variant_id
 
-    detail_request = any(
+    detail_request = _is_link_request(text) or any(
         normalize(word) in normalize(text) for word in DETAIL_WORDS
     )
     if variant_id is None and (requested or detail_request) and variants:

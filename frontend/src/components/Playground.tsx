@@ -51,6 +51,7 @@ const STAGES: Record<FunnelStage, string> = {
   discover: "استكشاف",
   category: "اختيار براند",
   brand: "اختيار منتج",
+  budget: "تصفح بالميزانية",
   product: "اختيار مقاس",
   details: "تفاصيل",
 };

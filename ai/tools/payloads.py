@@ -13,9 +13,16 @@ from decimal import Decimal
 from typing import Any
 
 from ai.output_guard import PriceValue
+from ai.render import format_price
 from ai.tools.base import DEFAULT_LIMIT, HARD_LIMIT
 from ai.tools.validation import optional_int
 from database.search.products import ProductResult, VariantDetails
+
+
+def _fmt_price(value: object, currency: str | None = None, language: str = "ar") -> str:
+    """Render a catalog price the customer way (1,990 EGP, never 1990.0)."""
+
+    return format_price(Decimal(str(value)), currency or None, language)  # type: ignore[arg-type]
 
 
 def json_value(value: object) -> object:
@@ -257,9 +264,12 @@ def product_block(
         price_part = ""
         if item["min_price"] is not None:
             if item["max_price"] is not None and item["max_price"] != item["min_price"]:
-                price_part = f" — {item['min_price']}-{item['max_price']} {item['currency']}"
+                price_part = (
+                    f" — {_fmt_price(item['min_price'], None, language)}"
+                    f"-{_fmt_price(item['max_price'], None, language)} {item['currency']}"
+                )
             else:
-                price_part = f" — {item['min_price']} {item['currency']}"
+                price_part = f" — {_fmt_price(item['min_price'], None, language)} {item['currency']}"
         lines.append(f"• {item['label']} — {item['variant_count']} مقاس{price_part}")
         if item["product_url"]:
             lines.append(f"  {item['product_url']}")
@@ -316,7 +326,11 @@ def variant_block(
         servings_text = f"{servings} جرعة" if servings else ""
         price = item["price"]
         currency = item["currency"]
-        price_text = f"{price} {currency}".strip() if price is not None else price_missing
+        price_text = (
+            _fmt_price(price, currency or None, language)
+            if price is not None
+            else price_missing
+        )
         parts = [p for p in [size, servings_text, price_text] if p]
         lines.append(f"• {' — '.join(parts)}")
     if offset + len(page) < total:

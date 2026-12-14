@@ -603,3 +603,35 @@ def test_budget_only_request_lists_affordable_products(catalog: Session) -> None
 
     picked = turn(catalog, "1", more.state)
     assert picked.state.product_id is not None
+
+
+def test_budget_only_request_with_word_numbers(catalog: Session) -> None:
+    result = turn(catalog, "عايز منتجات اقل من الفين")
+
+    assert result.state.stage == "budget"
+    assert result.state.budget_max == 2000
+
+
+def test_link_request_at_product_stage_shows_details_with_link(
+    catalog: Session,
+) -> None:
+    state = brand_products_state(catalog)
+    picked = turn(catalog, "1", state)
+    assert picked.state.stage == "product"
+
+    result = turn(catalog, "ابعتلي الرابط", picked.state)
+
+    assert result.state.stage == "details"
+    assert "الرابط:" in result.reply
+    assert "example.test" in result.reply
+
+
+def test_recommendation_request_with_known_goal_stays_in_funnel(
+    catalog: Session,
+) -> None:
+    goal_state = turn(catalog, "عايز أضخم").state
+    assert goal_state.goal == "bulking"
+
+    result = turn(catalog, "اقترح انت عليا", goal_state)
+
+    assert result.state.stage == "category"

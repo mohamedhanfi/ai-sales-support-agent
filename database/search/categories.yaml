@@ -50,7 +50,7 @@ categories:
 # than one category; the first entry is the default.
 goals:
   - key: bulking
-    labels_ar: [تضخيم, ضخامة, زيادة وزن]
+    labels_ar: [تضخيم, ضخامة, زيادة وزن, اضخم, أضخم, اتخن]
     labels_en: [bulking, bulk, gain weight]
     categories: [mass_gainer, whey_protein]
   - key: muscle
@@ -58,7 +58,7 @@ goals:
     labels_en: [muscle, build muscle]
     categories: [whey_protein, creatine]
   - key: cutting
-    labels_ar: [تنشيف, تخسيس, حرق دهون]
+    labels_ar: [تنشيف, تخسيس, حرق دهون, اخس, أخس, انقص وزني, انزل وزني]
     labels_en: [cutting, fat loss, lose fat]
     categories: [fat_burners, whey_protein]
   - key: energy

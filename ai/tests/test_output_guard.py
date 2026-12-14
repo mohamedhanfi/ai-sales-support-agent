@@ -403,3 +403,18 @@ def test_budget_question_adds_no_required_fact() -> None:
 
     assert required_facts(facts) == ()
     assert check_reply("عندنا واي بروتين، ميزانيتك كام؟").ok
+
+
+def test_unconditional_refund_promise_is_blocked() -> None:
+    decision = check_reply("متقلقش، هنرجعلك المبلغ كامل فورًا", [])
+
+    assert not decision.ok
+    assert decision.blocked_reason == "refund_promise"
+
+
+def test_policy_refund_timeline_is_allowed() -> None:
+    decision = check_reply(
+        "بنرجع المبلغ خلال 2-7 أيام عمل بعد استلام المنتج وفحصه", []
+    )
+
+    assert decision.ok

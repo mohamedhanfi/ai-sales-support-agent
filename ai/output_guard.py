@@ -392,6 +392,30 @@ def _is_budget_echo(
     return any(normalize(hint) in prefix for hint in _BUDGET_HINTS)
 
 
+# Unconditional refund/replacement promises the assistant must never make:
+# only staff can commit to money back or a replacement, per return policy.
+_REFUND_PROMISES = (
+    "هنرجعلك المبلغ",
+    "هنرجع لك المبلغ",
+    "نرجعلك المبلغ",
+    "استرداد كامل",
+    "المبلغ كامل",
+    "هنستبدل",
+    "استبدال فوري",
+    "تعويض كامل",
+    "full refund guaranteed",
+    "money back guaranteed",
+    "refund immediately",
+    "we will refund you in full",
+    "replacement guaranteed",
+)
+
+
+def _refund_promise(text: str) -> bool:
+    normalized = normalize(text)
+    return any(normalize(phrase) in normalized for phrase in _REFUND_PROMISES)
+
+
 def _name_pattern(name: str) -> str:
     """Whole-token pattern for a normalized product name."""
 
@@ -686,6 +710,9 @@ def check_reply(
 
     if _medical_claim(text):
         return GuardDecision(ok=False, blocked_reason="medical_claim")
+
+    if _refund_promise(text):
+        return GuardDecision(ok=False, blocked_reason="refund_promise")
 
     if required_facts and not _facts_preserved(text, required_facts):
         return GuardDecision(ok=False, blocked_reason="facts_not_preserved")

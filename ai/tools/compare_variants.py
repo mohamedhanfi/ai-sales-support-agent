@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from ai.tools.base import DETAIL_FIELDS, ToolResult
-from ai.tools.payloads import details_payload, price_value, source
+from ai.tools.payloads import _fmt_price, details_payload, price_value, source
 from ai.tools.validation import require_id_list
 from database.search.products import get_details as query_details
 
@@ -103,7 +103,11 @@ def compare_variants(session: Session, variant_ids: list[int]) -> ToolResult:
         vp = item.variant
         price = vp.price
         currency = vp.currency or ""
-        price_text = f"{price} {currency}".strip() if price is not None else "السعر غير متوفر"
+        price_text = (
+            _fmt_price(price, currency or None)
+            if price is not None
+            else "السعر غير متوفر"
+        )
         size = vp.size_label or ""
         flavors = "، ".join(vp.flavors) if vp.flavors else ""
         parts = [p for p in [size, price_text, flavors] if p]

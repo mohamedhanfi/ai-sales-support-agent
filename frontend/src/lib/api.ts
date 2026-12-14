@@ -23,6 +23,7 @@ export type FunnelStage =
   | "discover"
   | "category"
   | "brand"
+  | "budget"
   | "product"
   | "details";
 

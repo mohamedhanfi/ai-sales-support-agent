@@ -145,7 +145,7 @@ LIVE_SCENARIOS: dict[str, Scenario] = {
 }
 
 LIVE_PRIORITY = ["1", "2", "5", "6", "13", "14", "3", "4", "7", "8", "9", "10", "11", "12", "15", "16", "21"]
-FAKE_IDS = ["17", "18", "19", "20", "22", "23"]
+FAKE_IDS = ["17", "18", "19", "20", "22", "23", "24"]
 
 
 def _checks_for_turn(
@@ -492,6 +492,87 @@ def run_fake_scenario(factory, sid: str, staff) -> dict[str, Any]:
         ok = ok and (detail is not None) and ("messages" in detail_text or "ai_runs" in detail_text)
         verdict = "pass" if ok else "fail"
         steps.append({"detail": detail, "list_count": len(listing) if isinstance(listing, list) else None, "snapshot": snapshot(factory, conversation_id)})
+    elif sid == "24":
+        # Budget-only request browses deterministically; a generic follow-up
+        # re-renders the stage; picking a product then asking for its link
+        # lands on the details turn (which carries the product URL). This
+        # exercises the real gate-mode generate_reply with a scripted relay
+        # runner (FakeGenerate bypasses the funnel entirely).
+        from decimal import Decimal as _Decimal
+
+        from ai.agent import AgentRun as _AgentRun
+        from ai.config import AISettings as _AISettings
+        from database.models import ProductVariant as _ProductVariant
+        from database.search.normalize import normalize as _normalize
+
+        with factory() as session:
+            session.add(
+                Product(
+                    external_product_key="e2e:whey",
+                    name="واي بروتين تجريبي",
+                    brand="DemoLab",
+                    brand_key="demolab",
+                    category_key="whey_protein",
+                    category_ar="منتجات واي بروتين",
+                    subtypes=["whey"],
+                    is_active=True,
+                    name_norm=_normalize("واي بروتين تجريبي"),
+                    brand_norm=_normalize("DemoLab"),
+                    category_norm=_normalize("whey protein"),
+                    variants=[
+                        _ProductVariant(
+                            external_variant_key="e2e-v1",
+                            size_label="2 kg",
+                            price=_Decimal("1500"),
+                            currency="EGP",
+                            flavors=[],
+                            product_url="https://example.test/p",
+                        )
+                    ],
+                )
+            )
+            session.commit()
+
+        class _RelayRunner:
+            def run(self, messages, session, *, allow_tools=True):
+                return _AgentRun(text="تمام")
+
+        def relay_generate(request, session=None, settings=None):
+            return generate_reply(
+                request,
+                session=session,
+                runner=_RelayRunner(),
+                settings=_AISettings(_env_file=None, history_message_limit=10),
+            )
+
+        fake = relay_generate
+
+        def budget_turn(text: str, label: str) -> dict[str, Any]:
+            enqueue_customer_turn(factory, conversation_id, text)
+            process_until_idle(factory, generate=fake)
+            entry = {
+                "step": label,
+                "customer": text,
+                "snapshot": snapshot(factory, conversation_id),
+            }
+            steps.append(entry)
+            return entry
+
+        budget_turn("عايز منتجات اقل من 2000", "budget_only")
+        budget_turn("عايز أعرف أكتر", "generic_followup")
+        budget_turn("1", "pick_product")
+        budget_turn("ابعتلي الرابط", "link_request")
+        final = snapshot(factory, conversation_id)
+        ai_texts = [
+            m["content"] for m in final["messages"] if m["sender_type"] == "ai"
+        ]
+        verdict = (
+            "pass"
+            if len(ai_texts) >= 4
+            and "منتجات في حدود" in ai_texts[0]
+            and "الرابط:" in ai_texts[-1]
+            else "fail"
+        )
     else:
         verdict = "fail"
         notes.append(f"unknown fake scenario {sid}")

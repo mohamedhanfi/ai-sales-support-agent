@@ -28,7 +28,7 @@ def factory_and_staff():
     engine.dispose()
 
 
-@pytest.mark.parametrize("sid", ["17", "18", "19", "20", "22", "23"])
+@pytest.mark.parametrize("sid", ["17", "18", "19", "20", "22", "23", "24"])
 def test_fake_e2e_scenario(factory_and_staff, sid: str) -> None:
     factory, staff = factory_and_staff
     payload = run_fake_scenario(factory, sid, staff)
