@@ -148,7 +148,13 @@ def test_agent_reply_with_grounded_price_is_sent(session: Session) -> None:
 
 
 def test_fabricated_price_is_blocked_and_hands_off(session: Session) -> None:
-    runner = ScriptedRunner([priced_run("سعره 2000 جنيه", amount="1500")])
+    # F1: a blocked price must not leave an empty customer-facing reply.
+    runner = ScriptedRunner(
+        [
+            priced_run("سعره 2000 جنيه", amount="1500"),
+            priced_run("سعره 2000 جنيه", amount="1500"),
+        ]
+    )
 
     result = generate_reply(
         request(),
@@ -160,7 +166,9 @@ def test_fabricated_price_is_blocked_and_hands_off(session: Session) -> None:
     assert result.action == "handoff"
     assert result.handoff_reason == "system_error"
     assert result.blocked_reason == "price_not_grounded"
-    assert result.text == ""
+    assert result.text.strip()
+    # One deterministic repair attempt before the safe handoff.
+    assert runner.calls == 2
 
 
 def test_price_quoted_for_the_wrong_product_is_blocked(session: Session) -> None:
@@ -187,7 +195,10 @@ def test_price_quoted_for_the_wrong_product_is_blocked(session: Session) -> None
         ),
     )
     runner = ScriptedRunner(
-        [AgentRun(text="واي بروتين سعره 1500 جنيه", tool_results=[tool])]
+        [
+            AgentRun(text="واي بروتين سعره 1500 جنيه", tool_results=[tool]),
+            AgentRun(text="واي بروتين سعره 1500 جنيه", tool_results=[tool]),
+        ]
     )
 
     result = generate_reply(
@@ -199,6 +210,113 @@ def test_price_quoted_for_the_wrong_product_is_blocked(session: Session) -> None
 
     assert result.action == "handoff"
     assert result.blocked_reason == "price_not_grounded"
+    assert result.text.strip()
+    assert runner.calls == 2
+
+
+def test_customer_budget_echo_on_funnel_turn_is_not_a_handoff(
+    session: Session,
+) -> None:
+    product = Product(
+        external_product_key="demolab:whey",
+        name="واي بروتين",
+        brand="DemoLab",
+        brand_key="demolab",
+        category_key="whey_protein",
+        category_ar="منتجات واي بروتين",
+        subtypes=["whey"],
+        is_active=True,
+        name_norm=normalize("واي بروتين"),
+        brand_norm=normalize("DemoLab"),
+        category_norm=normalize("whey protein"),
+        variants=[
+            ProductVariant(
+                external_variant_key="v1",
+                size_label="2 kg",
+                price=Decimal("1500"),
+                currency="EGP",
+                flavors=[],
+            )
+        ],
+    )
+    session.add(product)
+    session.commit()
+
+    state = FunnelState(
+        stage="category",
+        category_key="whey_protein",
+        budget_max=1500.0,
+    )
+    turn = resolve(
+        session, "رشحلي واي بروتين في حدود 1500 جنيه", state, "ar"
+    )
+    assert turn is not None
+
+    budget_request = GenerateReplyRequest(
+        messages=[
+            Message(sender_type="customer", text="عايز بروتين"),
+            Message(sender_type="ai", text="عندنا براندات كتير."),
+            Message(
+                sender_type="customer",
+                text="رشحلي واي بروتين في حدود 1500 جنيه",
+            ),
+        ],
+        funnel_state=state,
+        channel="website",
+    )
+    runner = ScriptedRunner(
+        [AgentRun(text=f"في حدود 1500 جنيه عندك الاختيارات دي:\n{turn.reply}")]
+    )
+
+    result = generate_reply(
+        budget_request,
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.action == "reply"
+    assert result.handoff_reason is None
+    assert result.blocked_reason is None
+    # The model's budget wording survives instead of being replaced by facts.
+    assert "1500" in result.text
+    assert turn.reply in result.text
+    assert runner.calls == 1
+
+
+def test_deferred_price_quote_gets_one_grounding_repair(
+    session: Session,
+) -> None:
+    seen: list[list[dict]] = []
+
+    class CapturingRunner:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def run(self, messages, session, *, allow_tools=True):
+            self.calls += 1
+            seen.append([dict(message) for message in messages])
+            if self.calls == 1:
+                return AgentRun(text="سعره 1500 جنيه")
+            return priced_run("سعره 1500 جنيه")
+
+    runner = CapturingRunner()
+    result = generate_reply(
+        request("الشحن بكام؟"),
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.action == "reply"
+    assert result.text == "سعره 1500 جنيه"
+    assert result.blocked_reason is None
+    assert runner.calls == 2
+    first_system = seen[0][0]["content"]
+    repair_system = seen[1][0]["content"]
+    assert "PRICE GROUNDING REPAIR" not in first_system
+    assert "PRICE GROUNDING REPAIR" in repair_system
+    assert "get_variants" in repair_system
 
 
 def test_model_handoff_reason_is_returned(session: Session) -> None:

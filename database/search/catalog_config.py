@@ -7,6 +7,7 @@ under ``Data/private/`` and are never required here.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -18,12 +19,21 @@ from database.search.normalize import normalize
 SEARCH_DIR = Path(__file__).resolve().parent
 
 
-def contains_term(text: str, term: str) -> bool:
-    """Match a normalized term as whole word(s), never inside another word.
+# Common Arabic proclitics/articles that may attach directly before a word.
+# Allows ?? and common compounds (???/??/???/???/???/????/???/????) at a word
+# boundary. Bare single-letter proclitics (?/?/?/?/?/?) are intentionally NOT
+# allowed: they are ambiguous with root letters and create infix false-positives
+# (e.g. "???" inside "?????", or "???" inside "????"). The Arabic-letter
+# boundary check is the real guard. Generic morphology, not catalog-specific.
+_AR_PREFIX = r"(?:\u0648\u0628\u0627\u0644|\u0648\u0644\u0644|\u0648\u0641\u0627\u0644|\u0628\u0627\u0644|\u0644\u0644|\u0643\u0627\u0644|\u0641\u0627\u0644|\u0648\u0627\u0644|\u0627\u0644)?"
 
-    Arabic terms may appear attached to a prefix, so they are matched as a
-    substring; ASCII terms require token boundaries. This keeps ``ماس`` from
-    matching inside ``ماسل`` and ``iso`` from matching inside ``isolate``.
+def contains_term(text: str, term: str) -> bool:
+    """Match a normalized term as a word/phrase, never inside another word.
+
+    ASCII terms require token boundaries. Arabic terms allow common attached
+    proclitic prefixes (??/?/?/?/?/?/...) but still require Arabic-letter
+    boundaries on both sides, so a short alias does not match inside a larger
+    unrelated word.
     """
 
     normalized_text = normalize(text)
@@ -31,9 +41,16 @@ def contains_term(text: str, term: str) -> bool:
     if not normalized_text or not normalized_term:
         return False
     if normalized_term.isascii():
-        padded = f" {normalized_text} "
-        return f" {normalized_term} " in padded
-    return normalized_term in normalized_text
+        pattern = rf"(?<![a-z0-9]){re.escape(normalized_term)}(?![a-z0-9])"
+        return re.search(pattern, normalized_text) is not None
+
+    pattern = (
+        rf"(?<![\u0600-\u06ff0-9]){_AR_PREFIX}{re.escape(normalized_term)}"
+        rf"(?![\u0600-\u06ff0-9])"
+    )
+    return re.search(pattern, normalized_text) is not None
+
+
 CATEGORIES_PATH = SEARCH_DIR / "categories.yaml"
 SUBTYPE_RULES_PATH = SEARCH_DIR / "subtype_rules.yaml"
 BRAND_ALIASES_PATH = SEARCH_DIR / "brand_aliases.yaml"

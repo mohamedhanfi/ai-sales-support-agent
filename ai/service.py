@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from ai.agent import (
     AIConfigurationError,
     AgentError,
+    AgentRun,
     AgentRunner,
     DailyCallLimiter,
     DailyCapReached,
@@ -161,6 +162,114 @@ def _result_for_failure(
         fallback_used=fallback_used,
         primary_error=primary_error,
         funnel_state=state,
+    )
+
+
+_PRICE_REPAIR_INSTRUCTION = (
+    "PRICE GROUNDING REPAIR: the previous reply quoted a product price without "
+    "tool data. Call get_variants for the product you are discussing and quote "
+    "only the prices it returns. Never quote a price from memory or from the "
+    "conversation history. If the customer only stated a budget, repeat that "
+    "budget as a constraint, not as a product price."
+)
+
+
+def _with_price_repair(messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Return a copy of ``messages`` with the one-shot repair instruction."""
+
+    repaired = [dict(message) for message in messages]
+    if repaired and repaired[0].get("role") == "system":
+        repaired[0] = {
+            **repaired[0],
+            "content": f"{repaired[0].get('content', '')}\n\n{_PRICE_REPAIR_INSTRUCTION}",
+        }
+    else:
+        repaired.insert(0, {"role": "system", "content": _PRICE_REPAIR_INSTRUCTION})
+    return repaired
+
+
+def _compose_and_check(
+    run: AgentRun,
+    *,
+    facts: str,
+    funnel_prices: list[PriceValue],
+    customer_budget: float | None,
+):
+    """Compose one run's reply and return ``(text, composed, guard)``."""
+
+    tool_result_dicts = [
+        {
+            "name": result.name,
+            "block": result.block,
+        }
+        for result in run.tool_results
+    ]
+    composed = compose_reply(run.text, tool_result_dicts)
+    text = sanitize_markdown(composed.text)
+    tool_product_names = tuple(
+        {
+            str(call.source.get("id", ""))
+            for call in run.tool_results
+            if call.source.get("table") == "products"
+        }
+        | {
+            price.product_name
+            for price in run.prices
+            if price.product_name
+        }
+    )
+    guard = check_reply(
+        text,
+        [*funnel_prices, *run.prices],
+        required_facts=required_facts(facts),
+        blocks=[
+            result.block
+            for result in run.tool_results
+            if result.block
+        ],
+        tool_product_names=tool_product_names,
+        handoff_called=run.handoff_reason is not None,
+        customer_budget=customer_budget,
+    )
+    return text, composed, guard
+
+
+def _result_for_blocked(
+    language: Language,
+    state: FunnelState,
+    *,
+    stage: str,
+    blocked_reason: str | None,
+    model: str | None = None,
+    tool_calls: list[ToolCall] | None = None,
+    latency_ms: int | None = None,
+    prompt_tokens: int | None = None,
+    completion_tokens: int | None = None,
+    fallback_used: bool = False,
+    primary_error: str | None = None,
+) -> GenerateReplyResult:
+    """Hand off a blocked reply with an approved customer-facing line.
+
+    The blocked model text is never sent. The customer still gets the same
+    short acknowledgement as any other model handoff, so a guard block is not
+    an unexplained silence.
+    """
+
+    result = _result_for_failure(
+        language,
+        state,
+        stage=stage,
+        blocked_reason=blocked_reason,
+        model=model,
+        tool_calls=tool_calls,
+        latency_ms=latency_ms,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        fallback_used=fallback_used,
+        primary_error=primary_error,
+    )
+    return result.model_copy(
+        update={"text": _handoff_acknowledgement("system_error", language)}
     )
 
 
@@ -315,15 +424,12 @@ def generate_reply(
 
     # Compose the reply: replace [[block:<id>]] markers with block text and
     # auto-append unreferenced display-tool blocks (agent_led mode).
-    tool_result_dicts = [
-        {
-            "name": result.name,
-            "block": result.block,
-        }
-        for result in run.tool_results
-    ]
-    composed = compose_reply(run.text, tool_result_dicts)
-    text = sanitize_markdown(composed.text)
+    text, composed, guard = _compose_and_check(
+        run,
+        facts=facts,
+        funnel_prices=funnel_prices,
+        customer_budget=next_state.budget_max,
+    )
 
     if run.handoff_reason:
         if turn is None:
@@ -350,43 +456,29 @@ def generate_reply(
             unknown_markers=composed.unknown_markers,
         )
 
+    if turn is None:
+        language = detect_language(text) if text else language
+
     # Output guard: the funnel facts must survive and prices must be
     # grounded. Model's-own-words checks (Part 6): no URLs, prices,
     # Markdown, availability claims, handoff claims without tool, or
     # product/brand names not in tool results.
-    tool_product_names = tuple(
-        {
-            str(call.source.get("id", ""))
-            for call in run.tool_results
-            if call.source.get("table") == "products"
-        }
-        | {
-            price.product_name
-            for price in run.prices
-            if price.product_name
-        }
-    )
-    guard = check_reply(
-        text,
-        [*funnel_prices, *run.prices],
-        required_facts=required_facts(facts),
-        blocks=[
-            result.block
-            for result in run.tool_results
-            if result.block
-        ],
-        tool_product_names=tool_product_names,
-        handoff_called=run.handoff_reason is not None,
-    )
-    if turn is None:
-        language = detect_language(text) if text else language
-    if not guard.ok:
+    repaired = False
+    while not guard.ok:
         funnel_turn = turn is not None
         facts_turn = funnel_turn and bool(facts)
-        price_turn = funnel_turn and bool(funnel_prices)
+        # A price block on a funnel turn is rescued with the code-rendered
+        # facts only when the run has no price-bearing tool result. When the
+        # model did get real prices from tools, an ungrounded number is a
+        # fabrication next to valid data, so it keeps the safe handoff.
+        price_rescue = (
+            guard.blocked_reason == "price_not_grounded"
+            and facts_turn
+            and not run.prices
+        )
         if (
             (guard.blocked_reason == "facts_not_preserved" and facts_turn)
-            or (guard.blocked_reason == "price_not_grounded" and price_turn)
+            or price_rescue
         ):
             # The funnel already rendered the catalog facts; the model failed to
             # preserve them (or quoted a price not in the data). Relay the
@@ -411,7 +503,59 @@ def generate_reply(
                 auto_appended_blocks=composed.auto_appended,
                 unknown_markers=composed.unknown_markers,
             )
-        return _result_for_failure(
+
+        # One deterministic repair for a deferred turn that quoted a price with
+        # no price-bearing tool result this turn. The repair asks the model to
+        # ground the price with get_variants; the guard still decides.
+        if (
+            guard.blocked_reason == "price_not_grounded"
+            and turn is None
+            and not repaired
+        ):
+            repaired = True
+            try:
+                candidate = active_runner.run(
+                    _with_price_repair(messages),
+                    session,
+                    allow_tools=True,
+                )
+            except (AgentError, DailyCapReached):
+                break
+            if not candidate.text.strip() and not candidate.handoff_reason:
+                break
+            run = candidate
+            text, composed, guard = _compose_and_check(
+                run,
+                facts=facts,
+                funnel_prices=funnel_prices,
+                customer_budget=next_state.budget_max,
+            )
+            if run.handoff_reason:
+                if not text.strip():
+                    text = _handoff_acknowledgement(run.handoff_reason, language)
+                return GenerateReplyResult(
+                    action="handoff",
+                    text=text,
+                    language=language,
+                    handoff_reason=run.handoff_reason,
+                    tool_calls=run.tool_calls,
+                    model=run.model,
+                    latency_ms=run.latency_ms,
+                    prompt_tokens=run.prompt_tokens,
+                    completion_tokens=run.completion_tokens,
+                    stage=stage,
+                    llm_called=True,
+                    fallback_used=run.fallback_used,
+                    primary_error=run.primary_error,
+                    funnel_state=next_state,
+                    blocks_used=composed.blocks_used,
+                    auto_appended_blocks=composed.auto_appended,
+                    unknown_markers=composed.unknown_markers,
+                )
+            language = detect_language(text) if text else language
+            continue
+
+        return _result_for_blocked(
             language,
             next_state,
             stage=stage,

@@ -245,11 +245,14 @@ def test_return_to_ai_answers_the_pending_message_and_new_ones(
     )
     assert outcome.handoff_reason == "needs_authority"
 
-    # Follow-up while NEEDS_ATTENTION: job created, then discarded.
+    # Follow-up while NEEDS_ATTENTION: stored for staff, but no AI job and no
+    # model call. The AI only resumes when staff return the conversation.
     follow_up = send_customer_message(client, token, "لسه موجود؟")
-    outcome = run_worker(factory, lambda request, **kwargs: reply("مش هيظهر"))
-    assert outcome.status == "discarded"
-    assert outcome.reply_saved is False
+    with factory() as db:
+        assert db.execute(
+            select(AiJob).where(AiJob.message_id == follow_up["id"])
+        ).scalar_one_or_none() is None
+        assert take_next_job(db) is None
 
     assert client.post(
         f"/api/conversations/{conversation_id}/assign",
@@ -299,10 +302,10 @@ def test_return_to_ai_answers_the_pending_message_and_new_ones(
         jobs = db.execute(
             select(AiJob).where(AiJob.message_id == follow_up["id"])
         ).scalars().all()
-        # message_id is unique: the discarded job was revived, not duplicated.
+        # message_id is unique: return-to-ai created exactly one resume job.
         assert len(jobs) == 1
         assert jobs[0].status == "completed"
-        assert jobs[0].attempts == 2
+        assert jobs[0].attempts == 1
 
 
 def test_return_to_ai_skips_already_answered_messages(
@@ -378,7 +381,7 @@ def test_return_to_ai_does_not_duplicate_an_active_job(
     )
     client.post(f"/api/conversations/{conversation_id}/return-to-ai", json={})
 
-    # The follow-up still has its pending job: no second job for it.
+    # The follow-up gets exactly one job, created by return-to-ai; no duplicate.
     with factory() as db:
         jobs = db.execute(
             select(AiJob).where(AiJob.message_id == follow_up["id"])

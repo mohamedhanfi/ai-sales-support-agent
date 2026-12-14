@@ -257,8 +257,10 @@ def send_message(
     conversation.updated_at = utcnow()
     session.flush()
 
-    # Enqueue an AI job if the AI is handling this conversation.
-    if conversation.status in ("AI_HANDLING", "NEEDS_ATTENTION"):
+    # Enqueue an AI job only while the AI owns the conversation. Handed-off
+    # conversations (NEEDS_ATTENTION / HUMAN_HANDLING) still store the customer
+    # message for staff, but must not trigger a model call.
+    if conversation.status == "AI_HANDLING":
         session.add(AiJob(message_id=message.id, conversation_id=conversation.id))
 
     session.commit()

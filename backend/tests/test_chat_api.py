@@ -118,6 +118,28 @@ def test_message_is_saved_and_queues_a_job(client: tuple[TestClient, Session]) -
     assert session.query(AiJob).filter_by(conversation_id=conversation.id).count() == 1
 
 
+@pytest.mark.parametrize("status", ["NEEDS_ATTENTION", "HUMAN_HANDLING"])
+def test_handed_off_conversation_stores_the_message_but_queues_no_ai_job(
+    client: tuple[TestClient, Session],
+    status: str,
+) -> None:
+    test_client, session = client
+    conversation = _conversation(session, status=status)
+
+    response = _send(test_client, conversation.public_token, "متابعة مع الموظف")
+
+    assert response.status_code == 201
+    session.expire_all()
+    message = session.query(Message).filter_by(conversation_id=conversation.id).one()
+    assert message.content == "متابعة مع الموظف"
+    assert session.query(AiJob).filter_by(conversation_id=conversation.id).count() == 0
+
+    # Sending a customer follow-up does not change the handoff state.
+    stored = session.get(Conversation, conversation.id)
+    assert stored is not None
+    assert stored.status == status
+
+
 def test_missing_token_is_rejected(client: tuple[TestClient, Session]) -> None:
     test_client, _ = client
 

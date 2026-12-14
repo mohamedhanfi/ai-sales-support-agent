@@ -357,8 +357,6 @@ def run_fake_staff_takeover(factory, staff) -> dict[str, Any]:
     fake = FakeGenerate(
         replies=[
             ("handoff", "customer_request"),
-            ("reply", "SHOULD_BE_DISCARDED_WAITING"),
-            ("reply", "SHOULD_BE_DISCARDED_HUMAN"),
             ("reply", "AI is back and answering."),
             ("reply", "AI reply after reopen."),
         ]
@@ -406,10 +404,12 @@ def run_fake_staff_takeover(factory, staff) -> dict[str, Any]:
 
     final = snapshot(factory, conversation_id)
     ai_texts = [m["content"] for m in final["messages"] if m["sender_type"] == "ai"]
+    runs = final["runs"]
     passed = (
         any(h.get("reason") == "customer_request" for h in final["handoffs"])
-        and "SHOULD_BE_DISCARDED_WAITING" not in ai_texts
-        and "SHOULD_BE_DISCARDED_HUMAN" not in ai_texts
+        # Two model runs only: the handoff and the resume. Messages that arrive
+        # while waiting for staff or while a human handles must not call the LLM.
+        and len(runs) == 2
         and "AI is back and answering." in ai_texts
     )
     payload = {

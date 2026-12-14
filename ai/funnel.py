@@ -154,8 +154,17 @@ PRODUCT_FACT_WORDS = (
 )
 
 # Questions the deterministic funnel must never swallow: they need policies,
-# comparison reasoning, availability wording, or the output guard (SID 5.2).
+# comparison reasoning, availability wording, informational guidance, or the
+# output guard (SID 5.2). Benefit/usage questions are generic (any catalog).
 LLM_HINTS = POLICY_WORDS + (
+    # informational benefit/use questions (generic, not product-specific)
+    "فوايد",
+    "فوائد",
+    "فايدة",
+    "فائدة",
+    "مميزات",
+    "benefits",
+    "benefit",
     # availability and stock
     "متوفر",
     "متاح",

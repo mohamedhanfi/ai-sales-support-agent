@@ -373,6 +373,43 @@ def test_state_change_mid_run_discards_reply(session: Session) -> None:
     assert job.status == "completed"
 
 
+@pytest.mark.parametrize("status", ["NEEDS_ATTENTION", "HUMAN_HANDLING"])
+def test_job_for_a_non_ai_conversation_never_calls_the_llm(
+    session: Session,
+    status: str,
+) -> None:
+    conversation, _ = setup_conversation(session)
+    conversation.status = status
+    session.commit()
+    batch = take_next_job(session)
+    calls: list[object] = []
+
+    outcome = process_batch(
+        session,
+        batch,
+        generate=lambda request, **kwargs: calls.append(request) or reply(),
+        settings=settings(),
+    )
+
+    assert calls == []
+    assert outcome.status == "discarded"
+    assert outcome.reply_saved is False
+
+    session.refresh(conversation)
+    assert conversation.status == status
+
+    job = session.execute(select(AiJob)).scalar_one()
+    assert job.status == "completed"
+    # No model run was recorded because the LLM was never called.
+    assert session.execute(select(AiRun)).first() is None
+
+    # The customer message is still stored for staff to see.
+    customer_messages = session.execute(
+        select(Message).where(Message.sender_type == "customer")
+    ).scalars().all()
+    assert len(customer_messages) == 1
+
+
 def test_run_metadata_records_the_fallback_flag(session: Session) -> None:
     setup_conversation(session)
     batch = take_next_job(session)

@@ -339,6 +339,59 @@ def _claim_matches(claim: PriceClaim, amount: Decimal, currency: str | None) -> 
     return currency == claim.currency
 
 
+# Budget words that mark a number as the customer's own constraint rather than
+# a product price. A reply may repeat the budget the customer gave ("في حدود
+# 1500 جنيه عندك الاختيارات دي") without a tool call: it is not a price claim.
+_BUDGET_HINTS = (
+    "في حدود",
+    "حدود",
+    "ميزاني",
+    "ميزانية",
+    "تحت",
+    "اقل من",
+    "أقل من",
+    "بحد اقصى",
+    "بحد أقصى",
+    "max",
+    "budget",
+    "under",
+    "up to",
+    "around",
+)
+
+
+def _budget_amount(value: Decimal | float | int | None) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        return Decimal(str(value)).quantize(_AMOUNT_QUANTUM)
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _is_budget_echo(
+    text: str,
+    claim: PriceClaim,
+    budget_amount: Decimal | None,
+) -> bool:
+    """Return whether ``claim`` restates the customer's budget.
+
+    Only a number that equals the saved budget and sits after an explicit
+    budget word is exempt. A price keyword before the number ("سعره 1500")
+    keeps it a product-price claim, and a different amount is always checked
+    against the tool output.
+    """
+
+    if budget_amount is None or claim.amount != budget_amount:
+        return False
+    line_start = text.rfind("\n", 0, claim.start) + 1
+    prefix = normalize(text[line_start:claim.start])
+    if any(normalize(keyword) in prefix for keyword in PRICE_KEYWORDS):
+        # "سعره في حدود 1500" still claims a product price.
+        return False
+    return any(normalize(hint) in prefix for hint in _BUDGET_HINTS)
+
+
 def _name_pattern(name: str) -> str:
     """Whole-token pattern for a normalized product name."""
 
@@ -613,6 +666,7 @@ def check_reply(
     blocks: list[dict[str, Any]] | None = None,
     tool_product_names: tuple[str, ...] = (),
     handoff_called: bool = False,
+    customer_budget: Decimal | float | int | None = None,
 ) -> GuardDecision:
     """Return whether ``text`` is safe to send.
 
@@ -626,6 +680,8 @@ def check_reply(
     the model may mention them but not others.
     ``handoff_called`` is ``True`` when ``request_human_handoff`` was called
     this turn; without it, a handoff claim in the model's words is a violation.
+    ``customer_budget`` is the saved budget constraint. Repeating it after a
+    budget word is not a product-price claim, so it is not grounded as one.
     """
 
     if _medical_claim(text):
@@ -639,7 +695,10 @@ def check_reply(
 
     # Price grounding only on the model's own words.
     prices = [price for price in tool_prices if price.amount is not None]
+    budget_amount = _budget_amount(customer_budget)
     for claim in _claims(model_words):
+        if _is_budget_echo(model_words, claim, budget_amount):
+            continue
         if not _grounded(model_words, claim, prices):
             return GuardDecision(ok=False, blocked_reason="price_not_grounded")
 

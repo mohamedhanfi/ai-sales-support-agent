@@ -374,6 +374,63 @@ def test_goal_expression_selects_a_category(catalog: Session) -> None:
     assert "لا توجد براندات" in result.reply
 
 
+
+def test_benefits_question_does_not_trigger_category_browse(
+    catalog: Session,
+) -> None:
+    """Informational benefit question must defer to LLM, not browse catalog."""
+
+    # Fresh state: should not pick a category / show brand list.
+    assert resolve(catalog, "\u0627\u064a \u0641\u0648\u0627\u064a\u062f \u0627\u0644\u0643\u0631\u064a\u0627\u062a\u064a\u0646", FunnelState(), "ar") is None
+
+    # Stale browsing state: same informational question must still defer to LLM.
+    stale = turn(catalog, "\u0639\u0627\u064a\u0632 \u0648\u0627\u064a \u0628\u0631\u0648\u062a\u064a\u0646").state
+    assert stale.category_key == "whey_protein"
+    assert resolve(catalog, "\u0627\u064a \u0641\u0648\u0627\u064a\u062f \u0627\u0644\u0643\u0631\u064a\u0627\u062a\u064a\u0646", stale, "ar") is None
+
+
+def test_real_browse_request_still_routes_to_category(catalog: Session) -> None:
+    """Category browse intent must still work (not over-blocked by benefit guard)."""
+
+    result = turn(catalog, "\u0639\u0627\u064a\u0632 \u0648\u0627\u064a \u0628\u0631\u0648\u062a\u064a\u0646")
+    assert result.state.category_key == "whey_protein"
+    assert result.stage == "category"
+
+
+def test_benefits_question_generic_catalog_does_not_trigger_browse() -> None:
+    # Generic catalog/aliases: informational question must not become browse.
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from database.models import Base, Product, ProductVariant
+    from ai.contract import FunnelState
+    from ai.funnel import resolve
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine)
+    session = SessionLocal()
+    try:
+        p = Product(
+            external_product_key="x1",
+            name="Alpha Item",
+            brand="BrandX",
+            brand_key="brandx",
+            category_key="widgets",
+            category_ar="?????? ????",
+            is_active=True,
+        )
+        p.variants = [ProductVariant(external_variant_key="x1v1", size_label="1", price=10, currency="EGP", flavors=[])]
+        session.add(p)
+        session.commit()
+
+        result = resolve(session, "what are the benefits of this?", FunnelState(), "en")
+        assert result is None
+
+        stale = FunnelState(stage="category", category_key="widgets", last_options=[])
+        assert resolve(session, "what are the benefits of this?", stale, "en") is None
+    finally:
+        session.close()
+
 def test_english_templates(catalog: Session) -> None:
     result = resolve(catalog, "whey protein", FunnelState(), "en")
     assert result is not None

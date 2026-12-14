@@ -62,6 +62,56 @@ def test_price_with_no_tool_output_is_blocked() -> None:
     assert decision.blocked_reason == "price_not_grounded"
 
 
+def test_customer_budget_echo_is_not_a_price_claim() -> None:
+    # The customer's own budget is a constraint, not a product price.
+    decision = check_reply(
+        "في حدود 1500 جنيه عندك الاختيارات دي.",
+        [],
+        customer_budget=Decimal("1500"),
+    )
+    assert decision.ok
+
+
+def test_budget_exemption_requires_a_budget_word() -> None:
+    # Same amount phrased as a product price is still ungrounded.
+    decision = check_reply(
+        "المنتج بـ1500 جنيه",
+        [],
+        customer_budget=Decimal("1500"),
+    )
+    assert not decision.ok
+    assert decision.blocked_reason == "price_not_grounded"
+
+
+def test_price_keyword_cancels_the_budget_exemption() -> None:
+    # "its price is around 1500" is a price claim, not a budget statement.
+    decision = check_reply(
+        "سعره في حدود 1500 جنيه",
+        [],
+        customer_budget=Decimal("1500"),
+    )
+    assert not decision.ok
+    assert decision.blocked_reason == "price_not_grounded"
+
+
+def test_ungrounded_price_is_still_blocked_with_a_budget() -> None:
+    decision = check_reply(
+        "سعره 2000 جنيه",
+        [price("1500")],
+        customer_budget=Decimal("1500"),
+    )
+    assert not decision.ok
+    assert decision.blocked_reason == "price_not_grounded"
+
+
+def test_grounded_price_still_passes_with_a_budget() -> None:
+    assert check_reply(
+        "سعره 1500 جنيه",
+        [price("1500")],
+        customer_budget=Decimal("1500"),
+    ).ok
+
+
 def test_price_swap_is_blocked() -> None:
     # The run returned 100 for product A and 200 for product B. Quoting 150 for
     # B is not grounded even though 150 is a plausible price.

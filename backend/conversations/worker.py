@@ -211,6 +211,21 @@ def process_batch(
     if conversation is None:
         raise RuntimeError(f"conversation {batch.conversation_id} not found")
 
+    # Do not pay for a model call the AI no longer owns. A handoff moves the
+    # conversation to NEEDS_ATTENTION, and staff may take it to
+    # HUMAN_HANDLING/RESOLVED; a job left in the queue must be closed without
+    # calling the LLM, exactly like the post-call discard path below.
+    if conversation.status != "AI_HANDLING":
+        now = utcnow()
+        mark_jobs_completed(session, batch.jobs, finished_at=now)
+        conversation.updated_at = now
+        session.commit()
+        return WorkerOutcome(
+            conversation_id=conversation.id,
+            status="discarded",
+            reply_saved=False,
+        )
+
     policies, faqs = load_knowledge(session)
     trigger_id = batch.message_ids[-1] if batch.message_ids else batch.jobs[0].message_id
     request = GenerateReplyRequest(
