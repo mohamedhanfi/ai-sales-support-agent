@@ -741,3 +741,19 @@ def test_max_tool_rounds_on_deferred_turn_falls_back_to_menu(
     assert result.error_kind == "max_tool_rounds"
     assert result.text.strip()
     assert runner.calls == 1
+
+
+def test_deferred_turn_persists_stated_budget(session: Session) -> None:
+    # A policy turn defers to the LLM (turn=None); the budget stated in the
+    # same message must still land in the funnel state for later turns.
+    runner = ScriptedRunner([AgentRun(text="تمام، الشحن حسب المحافظة")])
+
+    result = generate_reply(
+        request("الشحن بكام؟ ميزانيتي 2000"),
+        session=session,
+        runner=runner,
+        settings=settings(),
+    )
+
+    assert result.action == "reply"
+    assert result.funnel_state.budget_max == 2000

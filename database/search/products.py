@@ -76,6 +76,8 @@ class BrandSummary:
     brand_en: str | None
     product_count: int
     variant_count: int
+    min_price: Decimal | None = None
+    min_currency: str | None = None
 
 
 @dataclass(frozen=True)
@@ -641,15 +643,48 @@ def _brand_statement(*, category_key: str | None, budget: Decimal | None):
     return statement
 
 
-def _brand_summary(row) -> BrandSummary:
+def _brand_summary(row, min_prices: dict[str, tuple[Decimal, str]] | None = None) -> BrandSummary:
     brand_key, brand, brand_en, product_count, variant_count = row
+    cheapest = (min_prices or {}).get(brand_key)
     return BrandSummary(
         brand_key=brand_key,
         brand=brand,
         brand_en=brand_en,
         product_count=int(product_count),
         variant_count=int(variant_count),
+        min_price=cheapest[0] if cheapest else None,
+        min_currency=cheapest[1] if cheapest else None,
     )
+
+
+def _brand_min_prices(
+    session: Session,
+    *,
+    category_key: str | None,
+    budget: Decimal | None,
+) -> dict[str, tuple[Decimal, str]]:
+    """Cheapest priced variant per brand under the same filters as brands."""
+
+    statement = (
+        select(Product.brand_key, ProductVariant.price, ProductVariant.currency)
+        .join(ProductVariant, ProductVariant.product_id == Product.id)
+        .where(
+            Product.is_active.is_(True),
+            ProductVariant.is_active.is_(True),
+            ProductVariant.price.is_not(None),
+        )
+        .order_by(ProductVariant.price.asc())
+    )
+    if category_key:
+        statement = statement.where(Product.category_key == category_key)
+    if budget is not None:
+        statement = statement.where(ProductVariant.price <= budget)
+
+    cheapest: dict[str, tuple[Decimal, str]] = {}
+    for brand_key, price, currency in session.execute(statement).all():
+        if brand_key not in cheapest:
+            cheapest[brand_key] = (Decimal(price), currency or "EGP")
+    return cheapest
 
 
 def list_brands(
@@ -671,8 +706,11 @@ def list_brands(
         func.count(func.distinct(Product.id)).desc(),
         Product.brand_key.asc(),
     )
+    min_prices = _brand_min_prices(
+        session, category_key=category_key, budget=parse_budget(max_price)
+    )
     return tuple(
-        _brand_summary(row) for row in session.execute(statement).all()
+        _brand_summary(row, min_prices) for row in session.execute(statement).all()
     )
 
 
@@ -706,9 +744,12 @@ def list_brands_page(
         .offset(offset)
         .limit(limit)
     )
+    min_prices = _brand_min_prices(
+        session, category_key=category_key, budget=parse_budget(max_price)
+    )
     return BrandPage(
         items=tuple(
-            _brand_summary(row) for row in session.execute(statement).all()
+            _brand_summary(row, min_prices) for row in session.execute(statement).all()
         ),
         total=total,
         offset=offset,

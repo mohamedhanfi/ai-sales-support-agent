@@ -64,22 +64,6 @@ const COPY = {
   },
 } as const;
 
-/** Context-aware follow-up chips after an AI reply (sent as customer text). */
-function followUpSuggestions(text: string, lang: Lang): string[] {
-  if (lang === "en") {
-    if (/https?:\/\//.test(text)) return ["What's the price?", "Tell me more"];
-    if (/brand|products|sizes|pick|choose/i.test(text)) {
-      return ["More", "What's the price?"];
-    }
-    return ["Tell me more"];
-  }
-  if (/https?:\/\//.test(text)) return ["عايز أعرف السعر", "عايز أعرف أكتر"];
-  if (/براند|منتجات|مقاسات|اختار|اختر/.test(text)) {
-    return ["المزيد", "عايز أعرف السعر"];
-  }
-  return ["عايز أعرف أكتر"];
-}
-
 // The token survives refreshes so a returning customer keeps the same
 // conversation. It is removed when the server rejects it.
 const STORAGE_KEY = "ai_sales_widget_session_token";
@@ -317,15 +301,6 @@ export function WidgetChat() {
     messages.length > 0 &&
     messages[messages.length - 1].from === "customer";
 
-  const lastMessage = messages[messages.length - 1];
-  const followUps =
-    !busy &&
-    !pendingText &&
-    status === "AI_HANDLING" &&
-    lastMessage?.from === "ai"
-      ? followUpSuggestions(lastMessage.text, lang)
-      : [];
-
   const submitOrderQuestion = () => {
     const number = orderNumber.trim();
     if (!number || busy) return;
@@ -476,21 +451,6 @@ export function WidgetChat() {
             </div>
           </div>
         ))}
-        {followUps.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {followUps.map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                onClick={() => void send(chip)}
-                disabled={!token || busy}
-                className="rounded-full border border-line bg-bg px-3 py-1.5 text-[12px] text-ink transition-colors hover:bg-soft disabled:opacity-50"
-              >
-                {chip}
-              </button>
-            ))}
-          </div>
-        ) : null}
         {awaitingReply ? (
           <div className="flex justify-end" aria-live="polite">
             <div className="rounded-xl bg-ai-bg px-3 py-2 text-sm">

@@ -190,3 +190,27 @@ def test_not_found_and_start_over() -> None:
     assert "brand" in not_found("en", "brand").lower()
     assert "starting over" in start_over("en").lower()
     assert "هنبدأ" in start_over("ar")
+
+
+def test_brand_list_shows_min_price_only_with_budget() -> None:
+    brands = (
+        BrandSummary(
+            brand_key="demolab",
+            brand="DemoLab",
+            brand_en="DemoLab",
+            product_count=3,
+            variant_count=3,
+            min_price=Decimal("800"),
+            min_currency="EGP",
+        ),
+    )
+
+    with_budget = brand_list(
+        "ar", "منتجات واي بروتين", "whey_protein", brands, offset=0, total=1, budget=2000
+    )
+    assert "ابتداءً من 800" in with_budget
+
+    without_budget = brand_list(
+        "ar", "منتجات واي بروتين", "whey_protein", brands, offset=0, total=1
+    )
+    assert "ابتداءً من" not in without_budget

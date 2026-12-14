@@ -24,6 +24,7 @@ from ai.render import (
     BRAND_PAGE_SIZE,
     PRODUCT_PAGE_SIZE,
     brand_list,
+    budget_product_list,
     details_reply,
     discover_question,
     greeting_reply,
@@ -673,6 +674,13 @@ def _discover(
         state.stage = "category"
         return _category_stage(session, state, "", language)
 
+    # Budget with no category yet: browse affordable products directly
+    # instead of deferring an intent the funnel can answer deterministically.
+    if budget is not None:
+        state.budget_max = float(budget)
+        state.product_offset = 0
+        return _budget_browse(session, state, language)
+
     # A greeting gets a short welcome, not the whole menu.
     if normalized and _is_greeting(normalized):
         state.last_options = []
@@ -811,6 +819,21 @@ def _render_brands(
     ]
     state.last_options = options
     state.stage = "category"
+    # Min prices rendered in the list must be grounded for the guard, or the
+    # relayed facts get blocked as ungrounded price claims.
+    min_prices = (
+        tuple(
+            PriceValue(
+                amount=brand.min_price,
+                currency=brand.min_currency or "EGP",
+                product_name=brand.brand,
+            )
+            for brand in page
+            if brand.min_price is not None
+        )
+        if state.budget_max is not None
+        else ()
+    )
     return FunnelTurn(
         reply=brand_list(
             language,
@@ -824,6 +847,7 @@ def _render_brands(
         state=state,
         stage="category",
         language=language,
+        prices=min_prices,
     )
 
 
@@ -961,6 +985,116 @@ def _brand_stage(
             ),
         )
     return None
+
+
+def _budget_browse(
+    session: Session,
+    state: FunnelState,
+    language: Language,
+) -> FunnelTurn:
+    """List products under the saved budget across all categories."""
+
+    page = list_products(
+        session,
+        category_key=None,
+        brand_key=None,
+        subtype=None,
+        max_price=state.budget_max,
+        offset=state.product_offset,
+        limit=PRODUCT_PAGE_SIZE,
+    )
+    if not page.items and state.product_offset > 0:
+        state.product_offset = max(0, state.product_offset - PRODUCT_PAGE_SIZE)
+        page = list_products(
+            session,
+            category_key=None,
+            brand_key=None,
+            subtype=None,
+            max_price=state.budget_max,
+            offset=state.product_offset,
+            limit=PRODUCT_PAGE_SIZE,
+        )
+
+    state.last_options = [
+        _option(index, "product", product.name, product_id=product.product_id)
+        for index, product in enumerate(page.items, start=1)
+    ]
+    state.stage = "budget"
+    return FunnelTurn(
+        reply=budget_product_list(
+            language,
+            page.items,
+            offset=state.product_offset,
+            total=page.total,
+            budget=state.budget_max,
+        ),
+        state=state,
+        stage="budget",
+        language=language,
+        prices=tuple(
+            price
+            for product in page.items
+            for price in _prices_for(
+                product.variants,
+                product_id=product.product_id,
+                product_name=product.name,
+            )
+        ),
+    )
+
+
+def _budget_stage(
+    session: Session,
+    state: FunnelState,
+    text: str,
+    language: Language,
+) -> FunnelTurn | None:
+    if _is_back(text):
+        return _discover(session, FunnelState(), "", language)
+
+    if _is_more(text):
+        state.product_offset += PRODUCT_PAGE_SIZE
+        return _budget_browse(session, state, language)
+
+    budget = _budget_from_text(text)
+    if budget is not None:
+        state.budget_max = float(budget)
+        state.product_offset = 0
+        return _budget_browse(session, state, language)
+
+    page = list_products(
+        session,
+        category_key=None,
+        brand_key=None,
+        subtype=None,
+        max_price=state.budget_max,
+        offset=state.product_offset,
+        limit=PRODUCT_PAGE_SIZE,
+    )
+    product_id: int | None = None
+    option = select_option(text, state.last_options)
+    if option is not None and option.get("product_id") is not None:
+        product_id = int(option["product_id"])
+    elif text.strip():
+        normalized = normalize(text)
+        matches = [
+            product
+            for product in page.items
+            if normalized and normalized in normalize(product.name)
+        ]
+        if len(matches) == 1:
+            product_id = matches[0].product_id
+
+    if product_id is not None:
+        selected = get_product(session, product_id)
+        if selected is not None:
+            state.category_key = selected.category_key
+            state.brand_key = selected.brand_key
+            state.product_id = selected.product_id
+            state.stage = "product"
+            return _product_stage(session, state, "", language)
+
+    return _budget_browse(session, state, language)
 
 
 def _product_stage(
@@ -1125,6 +1259,7 @@ def resolve(
         "discover": _discover,
         "category": _category_stage,
         "brand": _brand_stage,
+        "budget": _budget_stage,
         "product": _product_stage,
         "details": _details_stage,
     }

@@ -40,7 +40,7 @@ from ai.contract import (
     ToolCall,
 )
 from ai.composer import compose_reply
-from ai.funnel import resolve
+from ai.funnel import _budget_from_text, resolve
 from ai.language import detect_language
 from ai.output_guard import PriceValue, check_reply, required_facts
 from ai.pre_router import route
@@ -342,6 +342,14 @@ def generate_reply(
         stage = turn.stage
         next_state = turn.state
         language = turn.language
+    else:
+        # Persist a stated budget even when the turn defers to the LLM, so
+        # the funnel summary, the guard's budget echo and later funnel turns
+        # all inherit it instead of losing the customer's number.
+        deferred_budget = _budget_from_text(latest.text)
+        if deferred_budget is not None:
+            next_state = state.model_copy(deep=True)
+            next_state.budget_max = float(deferred_budget)
 
     # 4. Agent fallback (gate mode only).
     if session is None:
@@ -362,7 +370,7 @@ def generate_reply(
         request,
         history_limit=limit,
         knowledge_context=knowledge,
-        funnel_summary=build_funnel_summary(state),
+        funnel_summary=build_funnel_summary(next_state),
         funnel_facts=facts,
     )
 

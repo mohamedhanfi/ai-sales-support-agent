@@ -139,15 +139,15 @@ def test_named_category_shows_brands_without_asking_budget(
     assert "EGP" not in result.reply
 
 
-def test_budget_filters_brands_and_shows_no_prices(catalog: Session) -> None:
+def test_budget_filters_brands_and_shows_min_prices(catalog: Session) -> None:
     result = turn(catalog, "3000", category_state(catalog))
 
     assert result.state.stage == "category"
     labels = [str(option["label"]) for option in result.state.last_options]
     assert "DemoLab" in labels
     assert "Expensive" not in labels
-    assert "1,500" not in result.reply
-    assert "2,000" not in result.reply
+    # With a budget, each brand shows its cheapest variant ("from X").
+    assert "ابتداءً من 800" in result.reply
     assert "عرض 1-8 من 10 براند" in result.reply
 
 
@@ -585,3 +585,21 @@ def test_benefit_question_defers_only_in_discover(catalog: Session) -> None:
     result = turn(catalog, "ايه مميزات المنتج ده؟", state)
 
     assert result.state.stage == "brand"
+
+
+def test_budget_only_request_lists_affordable_products(catalog: Session) -> None:
+    result = turn(catalog, "عايز منتجات اقل من 2000")
+
+    assert result.state.stage == "budget"
+    assert result.state.budget_max == 2000
+    assert "منتجات في حدود" in result.reply
+    assert "1,500" in result.reply
+    assert "منتج غالي" not in result.reply
+    assert "9,000" not in result.reply
+
+    more = turn(catalog, "المزيد", result.state)
+    assert more.state.stage == "budget"
+    assert more.reply != result.reply
+
+    picked = turn(catalog, "1", more.state)
+    assert picked.state.product_id is not None
